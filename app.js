@@ -24,7 +24,7 @@ function readToken(tok) {
 
 const app = express();
 app.set('trust proxy', true);
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '4mb' }));
 app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
 
 const wrap = (fn) => (req, res) => fn(req, res).catch((e) => {
@@ -103,6 +103,8 @@ const BAL_SQL = `
     COALESCE(SUM(CASE WHEN o.type='return' THEN o.amount END),0) AS returned,
     COALESCE(SUM(CASE WHEN o.type='payment' THEN o.amount END),0) AS paid,
     MAX(o.op_date) AS last_date,
+    (SELECT ph.icon FROM shop_photos ph WHERE ph.shop_id=s.id ORDER BY ph.id LIMIT 1) AS photo,
+    (SELECT COUNT(*)::int FROM shop_photos ph WHERE ph.shop_id=s.id) AS photo_count,
     (SELECT COALESCE(SUM(CASE WHEN o.type='delivery' THEN i.qty WHEN o.type='return' THEN -i.qty ELSE 0 END),0) FROM operation_items i JOIN operations o ON o.id=i.operation_id WHERE o.shop_id=s.id) AS qty
   FROM shops s LEFT JOIN operations o ON o.shop_id = s.id`;
 app.get('/api/shops', wrap(async (req, res) => {
@@ -139,6 +141,34 @@ app.put('/api/shops/:id', wrap(async (req, res) => {
   const b = req.body || {};
   await q('UPDATE shops SET name=$1, address=$2, phone=$3, contact=$4, note=$5, active=$6 WHERE id=$7',
     [...shopFields(b), !(b.active === false || b.active === 0), intId(req.params.id)]);
+  res.json({ ok: true });
+}));
+
+// ---------- фото магазинов ----------
+const isImg = (v, max) => typeof v === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= max;
+const MAX_PHOTOS = 30;
+app.get('/api/shops/:id/photos', wrap(async (req, res) => {
+  res.json(await q('SELECT id, thumb, created_by, created_at FROM shop_photos WHERE shop_id=$1 ORDER BY id', [intId(req.params.id)]));
+}));
+app.post('/api/shops/:id/photos', wrap(async (req, res) => {
+  const id = intId(req.params.id);
+  const { icon, thumb, full } = req.body || {};
+  if (!isImg(icon, 60e3) || !isImg(thumb, 400e3) || !isImg(full, 3.6e6)) throw bad('Неверный файл фотографии');
+  const [shop] = await q('SELECT id FROM shops WHERE id=$1', [id]);
+  if (!shop) throw bad('Магазин не найден');
+  const [{ c }] = await q('SELECT COUNT(*)::int c FROM shop_photos WHERE shop_id=$1', [id]);
+  if (c >= MAX_PHOTOS) throw bad(`У магазина уже ${MAX_PHOTOS} фото — удалите лишние`);
+  const [r] = await q('INSERT INTO shop_photos (shop_id, icon, thumb, full_img, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id', [id, icon, thumb, full, req.user]);
+  res.json({ id: r.id });
+}));
+app.get('/api/photos/:pid', wrap(async (req, res) => {
+  const [r] = await q('SELECT id, full_img AS full FROM shop_photos WHERE id=$1', [intId(req.params.pid)]);
+  if (!r) return res.status(404).json({ error: 'Фото не найдено' });
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.json(r);
+}));
+app.delete('/api/photos/:pid', wrap(async (req, res) => {
+  await q('DELETE FROM shop_photos WHERE id=$1', [intId(req.params.pid)]);
   res.json({ ok: true });
 }));
 

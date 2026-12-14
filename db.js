@@ -46,6 +46,16 @@ CREATE TABLE IF NOT EXISTS operation_items (
   price NUMERIC(14,2) NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_item_op ON operation_items (operation_id);
+CREATE TABLE IF NOT EXISTS shop_photos (
+  id SERIAL PRIMARY KEY,
+  shop_id INT NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
+  icon TEXT NOT NULL,
+  thumb TEXT NOT NULL,
+  full_img TEXT NOT NULL,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_photo_shop ON shop_photos (shop_id);
 `;
 
 // типы: NUMERIC/BIGINT -> число, DATE/TIMESTAMP -> строка как есть

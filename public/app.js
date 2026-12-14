@@ -58,6 +58,7 @@
     out: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>',
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>',
     chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m9 18 6-6-6-6"/></svg>',
+    camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>',
     x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
     truck: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 4h14v12H1zM15 9h4l3 3v4h-7"/><circle cx="5.5" cy="18.5" r="2"/><circle cx="18.5" cy="18.5" r="2"/></svg>',
     ret: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-4"/></svg>',
@@ -589,6 +590,89 @@
     a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
+  // ---------- фото ----------
+  async function loadBitmap(file) {
+    try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { /* старый браузер или HEIC */ }
+    return new Promise((res, rej) => {
+      const img = new Image(); const u = URL.createObjectURL(file);
+      img.onload = () => { URL.revokeObjectURL(u); res(img); };
+      img.onerror = () => { URL.revokeObjectURL(u); rej(new Error(/hei[cf]/i.test(file.type + file.name) ? 'Формат HEIC этот браузер не открывает — выберите JPG или откройте сайт с телефона' : 'Не удалось открыть фото «' + file.name + '»')); };
+      img.src = u;
+    });
+  }
+  function toJpeg(src, max, quality, square) {
+    const w0 = src.width, h0 = src.height;
+    let sx = 0, sy = 0, sw = w0, sh = h0;
+    if (square) { const m = Math.min(w0, h0); sx = (w0 - m) / 2; sy = (h0 - m) / 2; sw = sh = m; }
+    const k = Math.min(1, max / Math.max(sw, sh));
+    const c = document.createElement('canvas');
+    c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    g.imageSmoothingQuality = 'high'; g.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', quality);
+  }
+  async function preparePhoto(file) {
+    if (file.size > 40e6) throw new Error('Файл слишком большой');
+    const bm = await loadBitmap(file);
+    let full = toJpeg(bm, 1600, 0.82);
+    if (full.length > 3.3e6) full = toJpeg(bm, 1200, 0.72);
+    const ph = { icon: toJpeg(bm, 160, 0.75, true), thumb: toJpeg(bm, 640, 0.78), full };
+    if (bm.close) bm.close();
+    return ph;
+  }
+  // просмотр на весь экран: items = [{ id?, thumb, full? }]
+  function lightbox(items, start = 0) {
+    if (!items.length) return;
+    let i = start;
+    const el = document.createElement('div');
+    el.className = 'lb';
+    el.innerHTML = `<img class="lb-img" alt=""><button class="lb-x" aria-label="Закрыть">${I.x}</button>
+      ${items.length > 1 ? '<button class="lb-nav prev" aria-label="Назад">‹</button><button class="lb-nav next" aria-label="Дальше">›</button><div class="lb-count"></div>' : ''}`;
+    document.body.appendChild(el);
+    const prevOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden';
+    const img = $('.lb-img', el);
+    const show = async () => {
+      const it = items[i];
+      img.src = it.full || it.thumb;
+      if (items.length > 1) $('.lb-count', el).textContent = `${i + 1} / ${items.length}`;
+      if (!it.full && it.id) {
+        try { const r = await api('/photos/' + it.id); it.full = r.full; if (items[i] === it && el.isConnected) img.src = r.full; } catch { /* остаётся превью */ }
+      }
+    };
+    const go = (d) => { i = (i + d + items.length) % items.length; show(); };
+    const close = () => { el.remove(); document.body.style.overflow = prevOverflow; document.removeEventListener('keydown', onKey); };
+    const onKey = (e) => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft' && items.length > 1) go(-1); else if (e.key === 'ArrowRight' && items.length > 1) go(1); };
+    document.addEventListener('keydown', onKey);
+    el.addEventListener('click', (e) => {
+      const nav = e.target.closest('.lb-nav');
+      if (nav) { go(nav.classList.contains('next') ? 1 : -1); return; }
+      if (e.target === img) return; // по самому фото — ничего
+      close();                       // крестик или любое свободное место
+    });
+    let tx = null, ty = 0;
+    el.addEventListener('touchstart', (e) => { if (e.touches.length === 1) { tx = e.touches[0].clientX; ty = e.touches[0].clientY; } else tx = null; }, { passive: true });
+    el.addEventListener('touchend', (e) => {
+      if (tx === null || items.length < 2) return;
+      const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty; tx = null;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) { e.preventDefault(); go(dx < 0 ? 1 : -1); }
+    });
+    show();
+    return close;
+  }
+  function shopAva(s, big) {
+    const st = big ? 'width:54px;height:54px;font-size:20px;border-radius:16px;' : '';
+    return `<div class="shop-ava${s.photo ? ' has-photo' : ''}" style="${st}background:${shopColor(s.id)}">${s.photo ? `<img src="${s.photo}" alt="">` : esc(initials(s.name))}</div>`;
+  }
+  function pickFiles(multiple = true) {
+    return new Promise((resolve) => {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = multiple;
+      inp.style.display = 'none'; document.body.appendChild(inp);
+      inp.onchange = () => { resolve([...inp.files]); inp.remove(); };
+      inp.click();
+    });
+  }
+
   // ---------- shops ----------
   function shopModal(shop, onSaved) {
     const s = shop || {};
@@ -600,10 +684,32 @@
         <label class="field"><span>Телефон</span><input class="input" name="phone" value="${esc(s.phone)}" inputmode="tel" placeholder="+998 __ ___ __ __"></label>
         <label class="field"><span>Контактное лицо</span><input class="input" name="contact" value="${esc(s.contact)}"></label>
         <label class="field full"><span>Заметка</span><textarea class="input" name="note">${esc(s.note)}</textarea></label>
+        <div class="field full"><span>Фото магазина</span><div class="ph-grid" id="phg"></div></div>
         ${shop ? `<label class="row full" style="font-weight:600"><input type="checkbox" name="active" ${s.active ? 'checked' : ''} style="width:18px;height:18px"> Активный (показывать при вводе)</label>` : ''}
       </form>`,
       foot: `${shop ? `<button class="btn btn-danger" id="sfd">${I.trash} Удалить</button><span class="spacer"></span>` : ''}<button class="btn" data-close>Отмена</button><button class="btn btn-primary" id="sfs">Сохранить</button>`,
       onMount: (el, close) => {
+        const ph = { list: [], removed: [], busy: 0, loading: !!shop };
+        const phg = $('#phg', el);
+        const renderPh = () => {
+          phg.innerHTML = ph.list.map((p, i) => `<div class="ph-tile" data-i="${i}"><img src="${p.thumb}" alt=""><button type="button" class="ph-del" data-del="${i}" aria-label="Убрать фото">${I.x}</button></div>`).join('')
+            + (ph.loading ? '<div class="ph-tile ph-wait">Загрузка…</div>' : '')
+            + Array.from({ length: ph.busy }, () => '<div class="ph-tile ph-wait">Обработка…</div>').join('')
+            + `<button type="button" class="ph-add" id="phadd">${I.camera}<span>${ph.list.length ? 'Ещё фото' : 'Добавить фото'}</span></button>`;
+          $$('[data-i]', phg).forEach((t) => (t.onclick = (e) => { if (!e.target.closest('.ph-del')) lightbox(ph.list, +t.dataset.i); }));
+          $$('[data-del]', phg).forEach((b) => (b.onclick = () => { const [p] = ph.list.splice(+b.dataset.del, 1); if (p.id) ph.removed.push(p.id); renderPh(); }));
+          $('#phadd', phg).onclick = async () => {
+            const files = await pickFiles(true);
+            for (const f of files) {
+              if (ph.list.length + ph.busy >= 30) { toast('Не больше 30 фото у одного магазина', 'err'); break; }
+              ph.busy++; renderPh();
+              try { const p = await preparePhoto(f); ph.list.push({ pending: p, thumb: p.thumb, full: p.full }); } catch (err) { toast(err.message, 'err'); }
+              ph.busy--; renderPh();
+            }
+          };
+        };
+        renderPh();
+        if (shop) api(`/shops/${shop.id}/photos`).then((r) => { ph.list = r.concat(ph.list); }).catch((err) => toast(err.message, 'err')).finally(() => { ph.loading = false; renderPh(); });
         if (shop) $('#sfd', el).onclick = async () => {
           close();
           if (!(await confirmBox(`Удалить магазин «${esc(shop.name)}»?`))) return;
@@ -614,10 +720,22 @@
           const fd = Object.fromEntries(new FormData($('#sf', el)));
           if (!String(fd.name || '').trim()) { toast('Укажите название', 'err'); return; }
           if (shop) fd.active = !!fd.active;
+          if (ph.busy) { toast('Подождите, фото ещё обрабатываются', 'err'); return; }
+          const btn = $('#sfs', el); if (btn.disabled) return; btn.disabled = true;
           try {
             const r = shop ? await api('/shops/' + shop.id, { method: 'PUT', body: fd }) : await api('/shops', { method: 'POST', body: fd });
-            close(); toast(shop ? 'Магазин сохранён' : 'Магазин добавлен'); onSaved && onSaved(shop ? shop.id : r.id);
-          } catch (err) { toast(err.message, 'err'); }
+            const sid = shop ? shop.id : r.id;
+            const news = ph.list.filter((p) => p.pending);
+            let failed = 0;
+            for (let k = 0; k < news.length; k++) {
+              btn.textContent = `Фото ${k + 1} из ${news.length}…`;
+              try { await api(`/shops/${sid}/photos`, { method: 'POST', body: news[k].pending }); } catch (err) { failed++; toast(err.message, 'err'); }
+            }
+            for (const pid of ph.removed) { try { await api('/photos/' + pid, { method: 'DELETE' }); } catch { failed++; } }
+            close();
+            toast(failed ? 'Магазин сохранён, но часть фото не загрузилась' : shop ? 'Магазин сохранён' : 'Магазин добавлен', failed ? 'err' : 'ok');
+            onSaved && onSaved(sid);
+          } catch (err) { toast(err.message, 'err'); btn.disabled = false; btn.textContent = 'Сохранить'; }
         };
         $('#sf', el).onsubmit = submit; $('#sfs', el).onclick = submit;
       },
@@ -642,7 +760,7 @@
       list = list.sort((a, b) => (b.active - a.active) || (sort === 'name' ? a.name.localeCompare(b.name, 'ru') : sort === 'sales' ? (b.delivered - b.returned) - (a.delivered - a.returned) : b.balance - a.balance));
       $('#slist').innerHTML = list.length ? `<div class="shop-list">${list.map((s) => `
         <div class="card shop-card ${s.active ? '' : 'inactive'}" data-id="${s.id}">
-          <div class="hd"><div class="shop-ava" style="background:${shopColor(s.id)}">${esc(initials(s.name))}</div>
+          <div class="hd">${shopAva(s)}
             <div style="min-width:0;flex:1"><div class="nm">${esc(s.name)}${s.active ? '' : ' <span class="badge" style="background:#eee">архив</span>'}</div><div class="ad">${esc(s.address || s.phone || 'Адрес не указан')}</div></div></div>
           <div class="nums">
             <div><small>Долг</small><b class="debt-pill ${Math.round(s.balance) > 0 ? 'has' : 'zero'}">${money(s.balance)}</b></div>
@@ -663,17 +781,20 @@
   async function shopView(id) {
     const v = shell('shops'); loading(v);
     const load = async () => {
-      const [s, ops] = await Promise.all([api('/shops/' + id), api('/operations?limit=1000&shop_id=' + id)]);
+      const [s, ops, photos] = await Promise.all([api('/shops/' + id), api('/operations?limit=1000&shop_id=' + id), api(`/shops/${id}/photos`)]);
       const maxP = Math.max(1, ...s.products.map((p) => p.sum));
       v.innerHTML = `
         <a class="back" href="#/shops">${I.back}Все магазины</a>
         <div class="page-head">
-          <div class="row" style="gap:14px"><div class="shop-ava" style="background:${shopColor(s.id)};width:54px;height:54px;font-size:20px;border-radius:16px">${esc(initials(s.name))}</div>
+          <div class="row" style="gap:14px"><span id="hava">${shopAva(s, true)}</span>
             <div><h1>${esc(s.name)}</h1><div class="sub">${esc(s.address || 'Адрес не указан')}</div></div></div>
           <div class="row-wrap shop-actions"><button class="btn" id="edit">${I.edit} Изменить</button>
             <a class="btn" href="#/new?type=payment&shop=${s.id}">${I.cash} Оплата</a>
             <a class="btn btn-primary" href="#/new?type=delivery&shop=${s.id}">${I.truck} Отгрузка</a></div>
         </div>
+        ${photos.length ? `<div class="gal-strip${photos.length === 1 ? ' one' : ''}">${photos.map((p, i) => `<button type="button" class="g" data-g="${i}"><img src="${p.thumb}" alt="Фото магазина" loading="lazy"></button>`).join('')}
+            <button type="button" class="g g-add" id="galAdd">${I.camera}<span>Добавить фото</span></button></div>`
+          : `<button type="button" class="ph-empty" id="galAdd">${I.camera} Добавить фото магазина</button>`}
         <div class="kpis k4">
           <div class="card kpi c-delivery"><div class="lbl"><i></i>Отгружено всего</div><div class="val">${short(s.delivered)}<small>сум</small></div><div class="hint">${money(s.delivered)} · продано ${fmt(s.qty, 1)} шт</div></div>
           <div class="card kpi c-return"><div class="lbl"><i></i>Возвраты</div><div class="val">${short(s.returned)}<small>сум</small></div><div class="hint">${money(s.returned)}</div></div>
@@ -699,6 +820,20 @@
         </div>`;
       if (ops.operations.length) { const r = opRows(ops.operations, load, false); $('#hist').innerHTML = r.html; r.bind($('#hist')); }
       $('#edit').onclick = () => shopModal(s, load);
+      $$('[data-g]', v).forEach((b) => (b.onclick = () => lightbox(photos, +b.dataset.g)));
+      if (photos.length) { const a = $('#hava .shop-ava', v); a.style.cursor = 'zoom-in'; a.onclick = () => lightbox(photos, 0); }
+      $('#galAdd').onclick = async () => {
+        const files = await pickFiles(true);
+        if (!files.length) return;
+        const b = $('#galAdd'); b.disabled = true;
+        let ok = 0;
+        for (let k = 0; k < files.length; k++) {
+          b.querySelector('span') ? (b.querySelector('span').textContent = `Загрузка ${k + 1} из ${files.length}…`) : (b.lastChild.textContent = ` Загрузка ${k + 1} из ${files.length}…`);
+          try { await api(`/shops/${id}/photos`, { method: 'POST', body: await preparePhoto(files[k]) }); ok++; } catch (err) { toast(err.message, 'err'); }
+        }
+        if (ok) toast(ok === 1 ? 'Фото добавлено' : `Добавлено фото: ${ok}`);
+        load();
+      };
     };
     await load();
   }
