@@ -4,3 +4,4 @@
 .tunnel/
 bin/
 node_modules/
+local-db/

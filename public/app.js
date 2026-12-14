@@ -32,6 +32,11 @@
     }
     return t;
   };
+  const tsLocal = (s) => {
+    if (!s) return '';
+    const d = new Date(String(s).replace(' ', 'T').replace(/([+-]\d\d)$/, '$1:00'));
+    return isNaN(d) ? String(s).slice(0, 16) : `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
   const dShort = (s) => { const d = new Date(s + 'T00:00:00'); return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}`; };
   const TYPES = {
     delivery: { name: 'Отгрузка', many: 'Отгрузки', verb: 'Отгружено', badge: 'b-delivery' },
@@ -488,7 +493,7 @@
           </tbody><tfoot><tr><td>Итого</td><td class="r">${fmt(items.reduce((s, i) => s + +i.qty, 0), 2)}</td><td></td><td class="r">${fmt(o.amount)}</td></tr></tfoot></table></div>` : ''}
         ${o.method ? `<div><span class="muted">Способ:</span> <b>${esc(o.method)}</b></div>` : ''}
         ${o.note ? `<div><span class="muted">Комментарий:</span> ${esc(o.note)}</div>` : ''}
-        <div class="muted" style="font-size:13px">Записал(а): ${esc(o.created_by || '—')} · ${esc((o.created_at || '').slice(0, 16).replace('T', ' '))}</div>
+        <div class="muted" style="font-size:13px">Записал(а): ${esc(o.created_by || '—')} · ${esc(tsLocal(o.created_at))}</div>
       </div>`,
       foot: `<button class="btn btn-danger" id="mdel">${I.trash} Удалить</button><span class="spacer"></span><a class="btn btn-dark" href="#/new?edit=${o.id}" data-close>${I.edit} Изменить</a>`,
       onMount: (el, close) => {
