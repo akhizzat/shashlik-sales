@@ -365,7 +365,9 @@
           <div id="payment"></div>
           <div class="card card-pad"><label class="field"><span>Комментарий</span><textarea class="input" id="note" placeholder="Необязательно">${esc(st.note)}</textarea></label>
             <div class="field" style="margin-top:14px"><span>Фото накладной</span><div class="ph-grid" id="opph"></div>
-              <div class="muted" style="font-size:12.5px">Сфотографируйте накладную или чек — фото сохранится вместе с этой записью</div></div></div>
+              <div class="muted" style="font-size:12.5px">Сфотографируйте накладную или чек — фото сохранится вместе с этой записью</div></div>
+            <div class="field" style="margin-top:14px"><span>Фото магазина</span><div class="ph-grid" id="opshph"></div>
+              <div class="muted" style="font-size:12.5px">Фото самого магазина — сохранятся в карточке выбранного магазина</div></div></div>
           <div class="hide-d" style="display:flex;gap:10px">${op ? `<button class="btn btn-danger btn-lg" id="delM">${I.trash}</button>` : ''}</div>
         </div>
         <div class="card summary">
@@ -464,14 +466,25 @@
       update();
     };
     $$('#types button').forEach((b) => (b.onclick = () => setType(b.dataset.t)));
-    $('#shop').onchange = (e) => { st.shop_id = e.target.value; showShopDebt(); renderQuick(); update(); };
+    let shopPh = null;
+    const mountShopPh = () => {
+      const prev = $('#opshph'); const box = prev.cloneNode(false); prev.replaceWith(box); // новый контейнер без старых обработчиков
+      if (!st.shop_id) { shopPh = null; box.innerHTML = '<div class="muted" style="font-size:13px;grid-column:1/-1">Сначала выберите магазин</div>'; return; }
+      const sid = st.shop_id;
+      shopPh = photoEditor(box, { withIcon: true, emptyText: 'Фото магазина', load: () => api(`/shops/${sid}/photos`) });
+      shopPh.sid = sid;
+    };
+    $('#shop').onchange = (e) => {
+      if (shopPh && shopPh.changed) toast('Несохранённые фото прежнего магазина убраны', 'err');
+      st.shop_id = e.target.value; showShopDebt(); renderQuick(); update(); mountShopPh();
+    };
     $('#date').onchange = (e) => (st.date = e.target.value);
     $$('[data-d]').forEach((c) => (c.onclick = () => { st.date = addDays(today(), Number(c.dataset.d)); $('#date').value = st.date; }));
     $('#note').oninput = (e) => (st.note = e.target.value);
     $('#addShop').onclick = () => shopModal(null, async (id) => {
       await loadShops(); st.shop_id = id;
       $('#shop').innerHTML = '<option value="">— выберите магазин —</option>' + S.shops.filter((s) => s.active).map((s) => `<option value="${s.id}" ${s.id == id ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
-      showShopDebt(); renderQuick(); update();
+      showShopDebt(); renderQuick(); update(); mountShopPh();
     });
 
     const save = async () => {
@@ -484,7 +497,7 @@
           .concat(st.extra.map((x) => ({ product_id: x.product_id, product_name: x.product_name, qty: x.qty, price: x.price })));
         if (!body.items.length) { toast('Укажите количество хотя бы одного товара', 'err'); return; }
       }
-      if (opPh.busy) { toast('Подождите, фото ещё обрабатываются', 'err'); return; }
+      if (opPh.busy || (shopPh && shopPh.busy)) { toast('Подождите, фото ещё обрабатываются', 'err'); return; }
       $$('#save,#mSave').forEach((b) => (b.disabled = true));
       try {
         const r = op ? await api('/operations/' + op.id, { method: 'PUT', body }) : await api('/operations', { method: 'POST', body });
@@ -492,6 +505,10 @@
         if (opPh.changed) {
           const failed = await opPh.commit(`/operations/${oid}/photos`, '/op-photos/', (k, n) => $$('#save,#mSave').forEach((b) => (b.textContent = `Фото ${k} из ${n}…`)));
           if (failed) toast('Запись сохранена, но часть фото не загрузилась', 'err');
+        }
+        if (shopPh && shopPh.changed) {
+          const failed = await shopPh.commit(`/shops/${shopPh.sid}/photos`, '/photos/', (k, n) => $$('#save,#mSave').forEach((b) => (b.textContent = `Фото магазина ${k} из ${n}…`)));
+          if (failed) toast('Запись сохранена, но часть фото магазина не загрузилась', 'err');
         }
         localStorage.setItem('ss_lasttype', st.type);
         toast(op ? 'Изменения сохранены' : `${TYPES[st.type].name} сохранена: ${money(total())}`);
@@ -501,6 +518,7 @@
     };
     const opPh = photoEditor($('#opph'), { max: 20, emptyText: 'Фото накладной',
       load: op && op.photo_count ? () => api(`/operations/${op.id}/photos`).then((r) => r.map((p) => ({ ...p, fullUrl: '/op-photos/' + p.id }))) : null });
+    mountShopPh();
     $('#save').onclick = save; $('#mSave').onclick = save;
     const del = async () => {
       if (!(await confirmBox(`Удалить запись «${TYPES[op.type].name}» на ${money(op.amount)}?`))) return;
@@ -741,18 +759,19 @@
     return {
       get busy() { return ph.busy > 0; },
       get changed() { return ph.removed.length > 0 || ph.list.some((p) => p.pending); },
-      async commit(uploadPath, deletePath, onProgress) {
+      async commit(uploadPath, deletePath, onProgress, extra = {}) {
         let failed = 0;
         const news = ph.list.filter((p) => p.pending);
         for (let k = 0; k < news.length; k++) {
           onProgress && onProgress(k + 1, news.length);
-          try { await api(uploadPath, { method: 'POST', body: news[k].pending }); } catch (err) { failed++; toast(err.message, 'err'); }
+          try { await api(uploadPath, { method: 'POST', body: { ...news[k].pending, ...extra } }); } catch (err) { failed++; toast(err.message, 'err'); }
         }
         for (const pid of ph.removed) { try { await api(deletePath + pid, { method: 'DELETE' }); } catch { failed++; } }
         return failed;
       },
     };
   }
+  const ddmm = (d) => { const x = String(d || '').slice(0, 10); return x.length === 10 ? `${x.slice(8, 10)}.${x.slice(5, 7)}` : ''; };
   function shopAva(s, big) {
     const st = big ? 'width:54px;height:54px;font-size:20px;border-radius:16px;' : '';
     return `<div class="shop-ava${s.photo ? ' has-photo' : ''}" style="${st}background:${shopColor(s.id)}">${s.photo ? `<img src="${s.photo}" alt="">` : esc(initials(s.name))}</div>`;
@@ -774,16 +793,19 @@
       title: shop ? 'Изменить магазин' : 'Новый магазин',
       body: `<form id="sf" class="form-grid">
         <label class="field full"><span>Название *</span><input class="input" name="name" value="${esc(s.name)}" required placeholder="Например, Магазин «Ташкент»"></label>
+        <div class="field full"><span>Фото магазина</span><div class="ph-grid" id="phg"></div></div>
         <label class="field full"><span>Адрес</span><input class="input" name="address" value="${esc(s.address)}" placeholder="Район, улица"></label>
         <label class="field"><span>Телефон</span><input class="input" name="phone" value="${esc(s.phone)}" inputmode="tel" placeholder="+998 __ ___ __ __"></label>
         <label class="field"><span>Контактное лицо</span><input class="input" name="contact" value="${esc(s.contact)}"></label>
         <label class="field full"><span>Заметка</span><textarea class="input" name="note">${esc(s.note)}</textarea></label>
-        <div class="field full"><span>Фото магазина</span><div class="ph-grid" id="phg"></div></div>
+        <div class="field full"><span>Фото накладных</span><div class="ph-grid" id="phi"></div>
+          <div class="muted" style="font-size:12.5px">Накладные, которые относятся к магазину в целом. Накладную к конкретной отгрузке удобнее прикреплять в самой записи.</div></div>
         ${shop ? `<label class="row full" style="font-weight:600"><input type="checkbox" name="active" ${s.active ? 'checked' : ''} style="width:18px;height:18px"> Активный (показывать при вводе)</label>` : ''}
       </form>`,
       foot: `${shop ? `<button class="btn btn-danger" id="sfd">${I.trash} Удалить</button><span class="spacer"></span>` : ''}<button class="btn" data-close>Отмена</button><button class="btn btn-primary" id="sfs">Сохранить</button>`,
       onMount: (el, close) => {
         const ph = photoEditor($('#phg', el), { withIcon: true, emptyText: 'Добавить фото', load: shop ? () => api(`/shops/${shop.id}/photos`) : null });
+        const phi = photoEditor($('#phi', el), { withIcon: true, max: 200, emptyText: 'Фото накладной', load: shop ? () => api(`/shops/${shop.id}/photos?kind=invoice`) : null });
         if (shop) $('#sfd', el).onclick = async () => {
           close();
           if (!(await confirmBox(`Удалить магазин «${esc(shop.name)}»?`))) return;
@@ -794,12 +816,13 @@
           const fd = Object.fromEntries(new FormData($('#sf', el)));
           if (!String(fd.name || '').trim()) { toast('Укажите название', 'err'); return; }
           if (shop) fd.active = !!fd.active;
-          if (ph.busy) { toast('Подождите, фото ещё обрабатываются', 'err'); return; }
+          if (ph.busy || phi.busy) { toast('Подождите, фото ещё обрабатываются', 'err'); return; }
           const btn = $('#sfs', el); if (btn.disabled) return; btn.disabled = true;
           try {
             const r = shop ? await api('/shops/' + shop.id, { method: 'PUT', body: fd }) : await api('/shops', { method: 'POST', body: fd });
             const sid = shop ? shop.id : r.id;
-            const failed = await ph.commit(`/shops/${sid}/photos`, '/photos/', (k, n) => (btn.textContent = `Фото ${k} из ${n}…`));
+            const failed = await ph.commit(`/shops/${sid}/photos`, '/photos/', (k, n) => (btn.textContent = `Фото ${k} из ${n}…`))
+              + await phi.commit(`/shops/${sid}/photos`, '/photos/', (k, n) => (btn.textContent = `Накладная ${k} из ${n}…`), { kind: 'invoice' });
             close();
             toast(failed ? 'Магазин сохранён, но часть фото не загрузилась' : shop ? 'Магазин сохранён' : 'Магазин добавлен', failed ? 'err' : 'ok');
             onSaved && onSaved(sid);
@@ -849,7 +872,9 @@
   async function shopView(id) {
     const v = shell('shops'); loading(v);
     const load = async () => {
-      const [s, ops, photos] = await Promise.all([api('/shops/' + id), api('/operations?limit=1000&shop_id=' + id), api(`/shops/${id}/photos`)]);
+      const [s, ops, photos, inv] = await Promise.all([api('/shops/' + id), api('/operations?limit=1000&shop_id=' + id), api(`/shops/${id}/photos`), api(`/shops/${id}/invoices`)]);
+      const invList = inv.photos.map((p) => ({ ...p, fullUrl: (p.src === 'op' ? '/op-photos/' : '/photos/') + p.id,
+        cap: `${p.src === 'op' ? (TYPES[p.op_type]?.name || 'Запись') : 'Накладная'} · ${ddmm(p.src === 'op' ? p.op_date : p.created_at)}` }));
       if (!v.isConnected) return;
       const maxP = Math.max(1, ...s.products.map((p) => p.sum));
       v.innerHTML = `
@@ -886,7 +911,25 @@
                 <div class="qty-row qty-total"><div class="qn"><b>Всего</b></div><div class="qv"><b>${fmt(s.qty, 1)} <small>шт</small></b><span>${money(s.delivered - s.returned)}</span></div></div></div>` : '<div class="empty">Нет данных</div>'}
             </div>
           </div>
+        </div>
+        <div class="card inv-card"><div class="card-head"><h3>Фото накладных</h3><span class="muted">${inv.total ? `${inv.total} фото${inv.total > invList.length ? ` · показаны последние ${invList.length}` : ''}` : ''}</span></div>
+          <div class="inv-grid">${invList.map((p, i) => `<button type="button" class="inv" data-inv="${i}"><img src="${p.thumb}" alt="Накладная" loading="lazy"><span>${esc(p.cap)}</span></button>`).join('')}
+            <button type="button" class="inv inv-add" id="invAdd">${I.camera}<span>Добавить фото накладной</span></button></div>
+          <div class="muted inv-hint">Здесь собраны накладные магазина и накладные из его записей. Убрать фото: «Изменить» у магазина или у записи.</div>
         </div>`;
+      $$('[data-inv]', v).forEach((b) => (b.onclick = () => lightbox(invList, +b.dataset.inv)));
+      $('#invAdd', v).onclick = async () => {
+        const files = await pickFiles(true);
+        if (!files.length) return;
+        const b = $('#invAdd', v); b.disabled = true;
+        let ok = 0;
+        for (let k = 0; k < files.length; k++) {
+          $('span', b).textContent = `Загрузка ${k + 1} из ${files.length}…`;
+          try { await api(`/shops/${id}/photos`, { method: 'POST', body: { ...(await preparePhoto(files[k])), kind: 'invoice' } }); ok++; } catch (err) { toast(err.message, 'err'); }
+        }
+        if (ok) toast(ok === 1 ? 'Фото накладной добавлено' : `Добавлено накладных: ${ok}`);
+        load();
+      };
       if (ops.operations.length) { const r = opRows(ops.operations, load, false); $('#hist').innerHTML = r.html; r.bind($('#hist')); }
       $('#edit').onclick = () => shopModal(s, load);
       $$('[data-g]', v).forEach((b) => (b.onclick = () => lightbox(photos, +b.dataset.g)));

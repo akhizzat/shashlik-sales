@@ -112,8 +112,8 @@ const BAL_SQL = `
     COALESCE(SUM(CASE WHEN o.type='return' THEN o.amount END),0) AS returned,
     COALESCE(SUM(CASE WHEN o.type='payment' THEN o.amount END),0) AS paid,
     MAX(o.op_date) AS last_date,
-    (SELECT ph.icon FROM shop_photos ph WHERE ph.shop_id=s.id ORDER BY ph.id LIMIT 1) AS photo,
-    (SELECT COUNT(*)::int FROM shop_photos ph WHERE ph.shop_id=s.id) AS photo_count,
+    (SELECT ph.icon FROM shop_photos ph WHERE ph.shop_id=s.id AND ph.kind='shop' ORDER BY ph.id LIMIT 1) AS photo,
+    (SELECT COUNT(*)::int FROM shop_photos ph WHERE ph.shop_id=s.id AND ph.kind='shop') AS photo_count,
     (SELECT COALESCE(SUM(CASE WHEN o.type='delivery' THEN i.qty WHEN o.type='return' THEN -i.qty ELSE 0 END),0) FROM operation_items i JOIN operations o ON o.id=i.operation_id WHERE o.shop_id=s.id) AS qty
   FROM shops s LEFT JOIN operations o ON o.shop_id = s.id`;
 app.get('/api/shops', wrap(async (req, res) => {
@@ -156,8 +156,23 @@ app.put('/api/shops/:id', wrap(async (req, res) => {
 // ---------- фото магазинов ----------
 const isImg = (v, max) => typeof v === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= max;
 const MAX_PHOTOS = 30;
+const photoKind = (v) => (v === 'invoice' ? 'invoice' : 'shop');
 app.get('/api/shops/:id/photos', wrap(async (req, res) => {
-  res.json(await q('SELECT id, thumb, created_by, created_at FROM shop_photos WHERE shop_id=$1 ORDER BY id', [intId(req.params.id)]));
+  res.json(await q('SELECT id, thumb, created_by, created_at FROM shop_photos WHERE shop_id=$1 AND kind=$2 ORDER BY id', [intId(req.params.id), photoKind(req.query.kind)]));
+}));
+// все накладные магазина: загруженные в магазин + прикреплённые к его записям (последние 30)
+app.get('/api/shops/:id/invoices', wrap(async (req, res) => {
+  const id = intId(req.params.id);
+  const rows = await q(`SELECT * FROM (
+      SELECT 'shop' AS src, ph.id, ph.thumb, ph.created_by, ph.created_at, NULL::int AS op_id, NULL::text AS op_type, NULL::date AS op_date
+        FROM shop_photos ph WHERE ph.shop_id=$1 AND ph.kind='invoice'
+      UNION ALL
+      SELECT 'op', op.id, op.thumb, op.created_by, op.created_at, o.id, o.type, o.op_date
+        FROM operation_photos op JOIN operations o ON o.id=op.operation_id WHERE o.shop_id=$1
+    ) x ORDER BY created_at DESC LIMIT 30`, [id]);
+  const [{ c }] = await q(`SELECT (SELECT COUNT(*) FROM shop_photos WHERE shop_id=$1 AND kind='invoice')
+      + (SELECT COUNT(*) FROM operation_photos op JOIN operations o ON o.id=op.operation_id WHERE o.shop_id=$1) AS c`, [id]);
+  res.json({ photos: rows, total: Number(c) });
 }));
 app.post('/api/shops/:id/photos', wrap(async (req, res) => {
   const id = intId(req.params.id);
@@ -165,9 +180,11 @@ app.post('/api/shops/:id/photos', wrap(async (req, res) => {
   if (!isImg(icon, 60e3) || !isImg(thumb, 250e3) || !isImg(full, 3.6e6)) throw bad('Неверный файл фотографии');
   const [shop] = await q('SELECT id FROM shops WHERE id=$1', [id]);
   if (!shop) throw bad('Магазин не найден');
-  const [{ c }] = await q('SELECT COUNT(*)::int c FROM shop_photos WHERE shop_id=$1', [id]);
-  if (c >= MAX_PHOTOS) throw bad(`У магазина уже ${MAX_PHOTOS} фото — удалите лишние`);
-  const [r] = await q('INSERT INTO shop_photos (shop_id, icon, thumb, full_img, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id', [id, icon, thumb, full, req.user]);
+  const kind = photoKind(req.body.kind);
+  const max = kind === 'invoice' ? 200 : MAX_PHOTOS;
+  const [{ c }] = await q('SELECT COUNT(*)::int c FROM shop_photos WHERE shop_id=$1 AND kind=$2', [id, kind]);
+  if (c >= max) throw bad(kind === 'invoice' ? `У магазина уже ${max} фото накладных` : `У магазина уже ${max} фото — удалите лишние`);
+  const [r] = await q('INSERT INTO shop_photos (shop_id, icon, thumb, full_img, created_by, kind) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id', [id, icon, thumb, full, req.user, kind]);
   res.json({ id: r.id });
 }));
 app.get('/api/photos/:pid', wrap(async (req, res) => {

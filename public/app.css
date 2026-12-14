@@ -484,3 +484,16 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .ph-grid.ro { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); }
 .op-ph { display: inline-flex; align-items: center; gap: 4px; margin-top: 5px; font-size: 12.5px; font-weight: 700; color: var(--muted); background: var(--surface-2); border-radius: 8px; padding: 2px 8px; vertical-align: middle; }
 .op-ph svg { width: 14px; height: 14px; }
+
+/* накладные магазина */
+.inv-card { margin-top: 16px; }
+.inv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; padding: 0 20px 6px; }
+.inv { display: flex; flex-direction: column; gap: 5px; padding: 0; border: 0; background: none; text-align: left; font: inherit; cursor: zoom-in; min-width: 0; }
+.inv img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 12px; background: var(--surface-2); display: block; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.inv span { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inv-add { aspect-ratio: 3 / 4; align-items: center; justify-content: center; text-align: center; border: 1.5px dashed #d6d3d1; border-radius: 12px; color: var(--muted); font-weight: 700; font-size: 13px; padding: 8px; cursor: pointer; }
+.inv-add svg { width: 26px; height: 26px; color: var(--accent); }
+.inv-add span { white-space: normal; font-size: 13px; font-weight: 700; }
+.inv-add:hover { border-color: var(--accent); color: var(--accent); }
+.inv-hint { font-size: 12.5px; padding: 8px 20px 16px; }
+@media (max-width: 920px) { .inv-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 0 16px 6px; } .inv-hint { padding: 8px 16px 14px; } }

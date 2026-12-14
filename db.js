@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS shop_photos (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_photo_shop ON shop_photos (shop_id);
+ALTER TABLE shop_photos ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'shop';
 CREATE TABLE IF NOT EXISTS operation_photos (
   id SERIAL PRIMARY KEY,
   operation_id INT NOT NULL REFERENCES operations(id) ON DELETE CASCADE,
