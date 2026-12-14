@@ -53,6 +53,7 @@
   const initials = (n) => (String(n || '').match(/[\p{L}\p{N}]+/gu) || ['?']).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
   const I = {
+    box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg>',
     home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
     list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>',
     plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
@@ -126,6 +127,7 @@
     'product.create': ['Добавлен товар', 'add'], 'product.update': ['Изменён товар', 'edit'], 'product.delete': ['Удалён товар', 'del'],
     'photo.add': ['Добавлено фото', 'add'], 'photo.delete': ['Удалено фото', 'del'],
     login: ['Вход на сайт', 'login'], profile: ['Изменён профиль', 'edit'], 'user.delete': ['Удалён профиль', 'del'],
+    'stock.in': ['Приход на склад', 'add'], 'stock.writeoff': ['Списание со склада', 'del'], 'stock.count': ['Пересчёт склада', 'edit'], 'stock.delete': ['Удалена запись склада', 'del'],
   };
   // список действий, сгруппированный по дням
   function activityHtml(list, { showUser = true } = {}) {
@@ -153,6 +155,7 @@
         try { const o = await api('/operations/' + a.entity_id); opModal(o); } catch { toast('Запись уже удалена', 'err'); }
       } else if (a.shop_id && !/delete/.test(a.action)) location.hash = '#/shop/' + a.shop_id;
       else if (a.action === 'login' || a.action === 'profile') location.hash = '#/user/' + a.user_id;
+      else if (a.action.startsWith('stock.')) location.hash = '#/stock';
     }));
   }
   // подгружаемая лента действий
@@ -215,6 +218,7 @@
     { href: '#/', key: 'home', label: 'Главная', icon: I.home },
     { href: '#/journal', key: 'journal', label: 'Журнал', icon: I.list },
     { href: '#/shops', key: 'shops', label: 'Магазины', icon: I.shop },
+    { href: '#/stock', key: 'stock', label: 'Склад', icon: I.box },
     { href: '#/report', key: 'report', label: 'Отчёт', icon: I.chart },
     { href: '#/products', key: 'products', label: 'Товары и цены', icon: I.tag },
   ];
@@ -235,6 +239,7 @@
         <a href="#/journal" class="${active === 'journal' ? 'active' : ''}">${I.list}Журнал</a>
         <a href="#/new" class="plus"><span class="pl">${I.plus}</span></a>
         <a href="#/shops" class="${active === 'shops' ? 'active' : ''}">${I.shop}Магазины</a>
+        <a href="#/stock" class="${active === 'stock' ? 'active' : ''}">${I.box}Склад</a>
         <a href="#/more" class="${['more', 'report', 'products'].includes(active) ? 'active' : ''}">${I.more}Ещё</a>
       </nav>
     </div>`;
@@ -1291,6 +1296,161 @@
     await activityFeed($('#aFeed'), query, { showUser: true });
   }
 
+  // ---------- склад ----------
+  const qty = (n) => fmt(n, 2);
+  const MOVES = {
+    in: { label: 'Приход', sign: 1, cls: 'in' }, writeoff: { label: 'Списание', sign: -1, cls: 'out' }, adjust: { label: 'Пересчёт', sign: 1, cls: 'adj' },
+    delivery: { label: 'Отгрузка', sign: -1, cls: 'out' }, return: { label: 'Возврат', sign: 1, cls: 'in' },
+  };
+  const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + qty(Math.abs(n));
+  function stockLevel(p) {
+    const base = Math.max(p.received + p.returned + Math.max(p.adjusted, 0), 1);
+    if (p.left <= 0) return { cls: 'none', txt: 'нет на складе' };
+    if (p.left < 10 || p.left / base < 0.15) return { cls: 'low', txt: 'заканчивается' };
+    return { cls: 'ok', txt: 'есть' };
+  }
+
+  // приход или списание нескольких товаров сразу
+  function stockMoveModal(type, st, onDone, preset) {
+    const isIn = type === 'in';
+    const list = st.products.filter((p) => p.active || p.left);
+    modal({
+      title: isIn ? 'Приход на склад' : 'Списание со склада',
+      body: `<form id="smf" class="form-grid">
+        <label class="field full"><span>Дата</span><input type="date" class="input" name="move_date" value="${today()}" required></label>
+        <div class="full muted" style="font-size:13px">${isIn ? 'Сколько штук поступило (произвели или привезли). Заполните только нужные товары.' : 'Сколько штук списать: испортилось, брак, съели сами… Заполните только нужные товары.'}</div>
+        <div class="full sm-rows">${list.map((p) => `<label class="sm-row"><span><b>${esc(p.name)}</b><small>на складе: ${st.start ? qty(p.left) : '—'} шт</small></span>
+          <input class="input" inputmode="decimal" data-pid="${p.id}" placeholder="0" value="${preset && preset == p.id ? '' : ''}"><em>шт</em></label>`).join('')}</div>
+        <div class="full sm-total" id="smt">Итого: 0 шт</div>
+        <label class="field full"><span>${isIn ? 'Комментарий' : 'Причина списания'}</span><input class="input" name="note" maxlength="300" placeholder="${isIn ? 'например: партия от 14.12' : 'например: испортилось'}"></label>
+      </form>`,
+      foot: `<button class="btn" data-close>Отмена</button><button class="btn btn-primary" id="smSave">${isIn ? 'Записать приход' : 'Списать'}</button>`,
+      onMount: (el, close) => {
+        const inputs = $$('[data-pid]', el);
+        const val = (i) => Number(String(i.value).replace(',', '.').replace(/\s/g, '')) || 0;
+        const upd = () => { $('#smt', el).textContent = `Итого: ${qty(inputs.reduce((a, i) => a + val(i), 0))} шт`; };
+        inputs.forEach((i) => (i.oninput = upd));
+        if (preset) { const i = inputs.find((x) => x.dataset.pid == preset); if (i) setTimeout(() => i.focus(), 50); }
+        $('#smSave', el).onclick = async () => {
+          const items = inputs.map((i) => ({ product_id: +i.dataset.pid, qty: val(i) })).filter((x) => x.qty);
+          if (!items.length) { toast('Укажите количество хотя бы у одного товара', 'err'); return; }
+          if (items.some((x) => x.qty < 0)) { toast('Количество должно быть больше нуля', 'err'); return; }
+          const fd = Object.fromEntries(new FormData($('#smf', el)));
+          const b = $('#smSave', el); b.disabled = true;
+          try { await api('/stock/moves', { method: 'POST', body: { type, move_date: fd.move_date, note: fd.note, items } }); toast(isIn ? 'Приход записан' : 'Списано'); close(); onDone(); }
+          catch (e) { toast(e.message, 'err'); b.disabled = false; }
+        };
+      },
+    });
+  }
+
+  // пересчёт: вводят, сколько есть на самом деле
+  function stockCountModal(st, onDone) {
+    const list = st.products.filter((p) => p.active || p.left);
+    modal({
+      title: 'Пересчёт склада',
+      body: `<form id="scf" class="form-grid">
+        <div class="full muted" style="font-size:13px">Пересчитайте, сколько товара есть на самом деле, и впишите. Остаток станет таким, как вы ввели, а разница сохранится в истории. Пустые поля не меняются.</div>
+        <label class="field full"><span>Дата</span><input type="date" class="input" name="move_date" value="${today()}" required></label>
+        <div class="full sm-rows">${list.map((p) => `<label class="sm-row"><span><b>${esc(p.name)}</b><small>по учёту: ${st.start ? qty(p.left) : '0'} шт</small></span>
+          <input class="input" inputmode="decimal" data-pid="${p.id}" placeholder="факт"><em>шт</em></label>`).join('')}</div>
+        <label class="field full"><span>Комментарий</span><input class="input" name="note" maxlength="300" placeholder="необязательно"></label>
+      </form>`,
+      foot: `<button class="btn" data-close>Отмена</button><button class="btn btn-primary" id="scSave">Сохранить пересчёт</button>`,
+      onMount: (el, close) => {
+        $('#scSave', el).onclick = async () => {
+          const items = $$('[data-pid]', el).filter((i) => i.value.trim() !== '').map((i) => ({ product_id: +i.dataset.pid, actual: Number(i.value.replace(',', '.').replace(/\s/g, '')) }));
+          if (!items.length) { toast('Впишите фактическое количество хотя бы у одного товара', 'err'); return; }
+          if (items.some((x) => !(x.actual >= 0))) { toast('Количество должно быть числом от 0', 'err'); return; }
+          const fd = Object.fromEntries(new FormData($('#scf', el)));
+          const b = $('#scSave', el); b.disabled = true;
+          try { const r = await api('/stock/count', { method: 'POST', body: { move_date: fd.move_date, note: fd.note, items } }); toast(r.changed ? `Пересчёт сохранён: изменено ${r.changed}` : 'Всё совпало — ничего не изменилось'); close(); onDone(); }
+          catch (e) { toast(e.message, 'err'); b.disabled = false; }
+        };
+      },
+    });
+  }
+
+  function moveRow(m, { withProduct = true, canDelete = true } = {}) {
+    const t = MOVES[m.type] || MOVES.in;
+    const n = m.type === 'adjust' ? Number(m.qty) : t.sign * Number(m.qty);
+    const what = m.src === 'o' ? `${t.label} · ${esc(m.shop_name || '')}` : (withProduct ? `${t.label} · ${esc(m.product_name)}` : t.label);
+    return `<div class="mv ${t.cls}" ${m.op_id ? `data-op="${m.op_id}"` : ''}>
+      <div class="mv-ic">${m.type === 'in' || m.type === 'return' ? I.plus : m.type === 'adjust' ? I.edit : m.type === 'delivery' ? I.truck : I.trash}</div>
+      <div class="mv-body"><b>${what}</b>${m.note ? `<span class="mv-note">${esc(m.note)}</span>` : ''}
+        <span class="mv-who">${uAva(m.created_by_id, m.created_by, 'xs')}${esc(m.created_by || '—')} · ${ddmm(m.move_date || m.d)} · ${hhmm(m.created_at)}</span></div>
+      <div class="mv-q">${signed(n)}<small>шт</small></div>
+      ${canDelete && m.src !== 'o' ? `<button class="icon-btn mv-del" data-del="${m.id}" title="Удалить">${I.trash}</button>` : ''}
+    </div>`;
+  }
+  function bindMoveDelete(root, onDone) {
+    $$('[data-del]', root).forEach((b) => (b.onclick = async (e) => {
+      e.stopPropagation();
+      if (!(await confirmBox('Удалить эту запись склада? Остаток пересчитается.'))) return;
+      try { await api('/stock/moves/' + b.dataset.del, { method: 'DELETE' }); toast('Удалено'); onDone(); } catch (err) { toast(err.message, 'err'); }
+    }));
+  }
+
+  async function stockView() {
+    const v = shell('stock'); loading(v);
+    const st = await api('/stock'); alive(v);
+    const prods = st.products.filter((p) => p.active || p.received || p.shipped || p.left);
+    const T = prods.reduce((a, p) => ({ received: a.received + p.received, shipped: a.shipped + p.shipped, returned: a.returned + p.returned, written_off: a.written_off + p.written_off, left: a.left + p.left }), { received: 0, shipped: 0, returned: 0, written_off: 0, left: 0 });
+    v.innerHTML = `
+      <div class="page-head"><div><h1>Склад</h1><div class="sub">${st.start ? `Учёт ведётся с ${tsLocal(st.start)} · новые отгрузки в магазины вычитаются сами` : 'Сколько продукции есть, сколько ушло в магазины и сколько осталось'}</div></div>
+        <div class="row-wrap stk-btns"><button class="btn btn-primary" id="sIn">${I.plus} Приход</button><button class="btn" id="sOut">${I.trash} Списать</button><button class="btn" id="sCnt">${I.edit} Пересчёт</button></div></div>
+      ${st.start ? '' : `<div class="card card-pad stk-start"><b>Склад ещё не заполнен</b><p>Нажмите <b>«Приход»</b> и впишите, сколько штук каждого товара есть сейчас (или сколько привезли). С этого момента каждая новая отгрузка в магазин будет сама уменьшать остаток, а возврат — увеличивать.</p></div>`}
+      <div class="kpis k4">
+        <div class="card kpi c-payment"><div class="lbl"><i></i>Поступило всего</div><div class="val">${qty(T.received)}<small>шт</small></div><div class="hint">приходы на склад</div></div>
+        <div class="card kpi c-delivery"><div class="lbl"><i></i>Отгружено в магазины</div><div class="val">${qty(T.shipped)}<small>шт</small></div><div class="hint">${st.start ? 'с ' + tsLocal(st.start).slice(0, 10) : 'за всё время'}</div></div>
+        <div class="card kpi c-return"><div class="lbl"><i></i>Возвраты / списано</div><div class="val">${qty(T.returned)}<small>/ ${qty(T.written_off)} шт</small></div><div class="hint">возвраты идут обратно на склад</div></div>
+        <div class="card kpi stk-left-kpi"><div class="lbl"><i style="background:#a855f7"></i>Осталось на складе</div><div class="val">${st.start ? qty(T.left) : '—'}<small>шт</small></div><div class="hint">всех товаров</div></div>
+      </div>
+      <div class="stk-grid">${prods.map((p) => {
+        const lv = stockLevel(p);
+        const base = Math.max(p.received + p.returned + Math.max(p.adjusted, 0), 0);
+        const pct = st.start && base ? Math.max(0, Math.min(100, (p.left / base) * 100)) : 0;
+        return `<a href="#/stock/${p.id}" class="card stk ${st.start ? lv.cls : ''}">
+          <div class="stk-hd"><b>${esc(p.name)}</b>${st.start ? `<span class="stk-tag">${lv.txt}</span>` : ''}</div>
+          <div class="stk-left">${st.start ? qty(p.left) : '—'}<small>шт осталось</small></div>
+          <div class="stk-bar"><i style="width:${pct}%"></i></div>
+          <div class="stk-nums"><span>Поступило <b>${qty(p.received)}</b></span><span>Отгружено <b>${qty(p.shipped)}</b></span>${p.returned ? `<span>Возврат <b>${qty(p.returned)}</b></span>` : ''}${p.written_off ? `<span>Списано <b>${qty(p.written_off)}</b></span>` : ''}${p.adjusted ? `<span>Пересчёт <b>${signed(p.adjusted)}</b></span>` : ''}</div>
+        </a>`;
+      }).join('')}</div>
+      <div class="card act-card"><div class="card-head"><h3>Приходы и списания</h3><span class="muted" style="font-size:13px">последние 40</span></div>
+        <div class="mv-list" id="mvl">${st.moves.length ? st.moves.map((m) => moveRow(m)).join('') : '<div class="empty">Пока ничего не вносили</div>'}</div></div>`;
+    const again = () => route();
+    $('#sIn').onclick = () => stockMoveModal('in', st, again);
+    $('#sOut').onclick = () => stockMoveModal('writeoff', st, again);
+    $('#sCnt').onclick = () => stockCountModal(st, again);
+    bindMoveDelete(v, again);
+  }
+
+  async function stockProductView(id) {
+    const v = shell('stock'); loading(v);
+    const [d, st] = await Promise.all([api('/stock/' + Number(id)), api('/stock')]); alive(v);
+    const p = d.product; const lv = stockLevel(p);
+    const groups = {};
+    d.history.forEach((m) => (groups[m.d] ||= []).push(m));
+    v.innerHTML = `
+      <a class="back" href="#/stock">${I.back}Склад</a>
+      <div class="page-head"><div><h1>${esc(p.name)}</h1><div class="sub">${d.start ? `<span class="stk-tag ${lv.cls}">${lv.txt}</span> · учёт с ${tsLocal(d.start)}` : 'Склад ещё не заполнен'}</div></div>
+        <div class="row-wrap stk-btns"><button class="btn btn-primary" id="pIn">${I.plus} Приход</button><button class="btn" id="pOut">${I.trash} Списать</button></div></div>
+      <div class="kpis k4">
+        <div class="card kpi stk-left-kpi"><div class="lbl"><i style="background:#a855f7"></i>Осталось</div><div class="val">${d.start ? qty(p.left) : '—'}<small>шт</small></div><div class="hint">на складе сейчас</div></div>
+        <div class="card kpi c-payment"><div class="lbl"><i></i>Поступило</div><div class="val">${qty(p.received)}<small>шт</small></div><div class="hint">${p.last_in ? 'последний приход ' + ddmm(p.last_in) : 'приходов не было'}</div></div>
+        <div class="card kpi c-delivery"><div class="lbl"><i></i>Отгружено</div><div class="val">${qty(p.shipped)}<small>шт</small></div><div class="hint">в магазины</div></div>
+        <div class="card kpi c-return"><div class="lbl"><i></i>Возврат / списано</div><div class="val">${qty(p.returned)}<small>/ ${qty(p.written_off)} шт</small></div><div class="hint">${p.adjusted ? 'пересчёт ' + signed(p.adjusted) + ' шт' : 'без поправок'}</div></div>
+      </div>
+      <div class="card act-card"><div class="card-head"><h3>Движение товара</h3></div>
+        <div class="mv-list">${d.history.length ? Object.entries(groups).map(([day, items]) => `<div class="act-day">${dateHuman(day, true)}</div>` + items.map((m) => moveRow(m, { withProduct: false })).join('')).join('') : '<div class="empty">Движений пока нет</div>'}</div></div>`;
+    const again = () => route();
+    $('#pIn').onclick = () => stockMoveModal('in', st, again, p.id);
+    $('#pOut').onclick = () => stockMoveModal('writeoff', st, again, p.id);
+    bindMoveDelete(v, again);
+    $$('[data-op]', v).forEach((el) => (el.onclick = async () => { try { opModal(await api('/operations/' + el.dataset.op), again); } catch (e) { toast(e.message, 'err'); } }));
+  }
+
   // ---------- router ----------
   let RID = 0;
   async function route() {
@@ -1311,6 +1471,8 @@
       else if (path === '/shops') await shopsView();
       else if (path.startsWith('/shop/')) await shopView(path.split('/')[2]);
       else if (path === '/products') await productsView();
+      else if (path === '/stock') await stockView();
+      else if (path.startsWith('/stock/')) await stockProductView(path.split('/')[2]);
       else if (path === '/report') await reportView();
       else if (path === '/more') moreView();
       else if (path === '/profile') await profileView();

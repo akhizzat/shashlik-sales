@@ -145,6 +145,8 @@ app.delete('/api/products/:id', wrap(async (req, res) => {
   const id = intId(req.params.id);
   const [{ c }] = await q('SELECT COUNT(*)::int c FROM operation_items WHERE product_id=$1', [id]);
   if (c) throw bad('Товар уже есть в записях — его можно только скрыть (снять галочку «Активен»)');
+  const [{ m }] = await q('SELECT COUNT(*)::int m FROM stock_moves WHERE product_id=$1', [id]);
+  if (m) throw bad('Товар уже есть на складе — его можно только скрыть (снять галочку «Активен»)');
   const [old] = await q('SELECT name FROM products WHERE id=$1', [id]);
   await q('DELETE FROM products WHERE id=$1', [id]);
   if (old) await act(req, 'product.delete', { id, text: old.name });
@@ -509,6 +511,112 @@ app.get('/api/users/:id', wrap(async (req, res) => {
   if (!u) return res.status(404).json({ error: 'Сотрудник не найден' });
   res.json(u);
 }));
+// ---------- склад ----------
+// Остаток = приход − отгрузки в магазины + возвраты − списания ± поправки пересчёта.
+// Склад считается с момента первой записи склада: отгрузки, внесённые раньше, не учитываются.
+const qn = (n) => Math.round(Number(n) * 100) / 100;
+async function stockState(db = { query: q }) {
+  const [{ start }] = await db.query('SELECT MIN(created_at) AS start FROM stock_moves');
+  const rows = await db.query(`
+    SELECT p.id, p.name, p.unit, p.active,
+      COALESCE((SELECT SUM(qty) FROM stock_moves m WHERE m.product_id=p.id AND m.type='in'),0) AS received,
+      COALESCE((SELECT SUM(qty) FROM stock_moves m WHERE m.product_id=p.id AND m.type='writeoff'),0) AS written_off,
+      COALESCE((SELECT SUM(qty) FROM stock_moves m WHERE m.product_id=p.id AND m.type='adjust'),0) AS adjusted,
+      COALESCE((SELECT SUM(i.qty) FROM operation_items i JOIN operations o ON o.id=i.operation_id
+        WHERE i.product_id=p.id AND o.type='delivery' AND ($1::timestamptz IS NULL OR o.created_at >= $1::timestamptz)),0) AS shipped,
+      COALESCE((SELECT SUM(i.qty) FROM operation_items i JOIN operations o ON o.id=i.operation_id
+        WHERE i.product_id=p.id AND o.type='return' AND ($1::timestamptz IS NULL OR o.created_at >= $1::timestamptz)),0) AS returned,
+      (SELECT MAX(move_date)::text FROM stock_moves m WHERE m.product_id=p.id AND m.type='in') AS last_in
+    FROM products p ORDER BY p.active DESC, p.sort, p.id`, [start]);
+  rows.forEach((r) => { r.left = qn(r.received - r.shipped + r.returned - r.written_off + r.adjusted); });
+  return { start, products: rows };
+}
+const MOVE_RU = { in: 'Приход', writeoff: 'Списание', adjust: 'Пересчёт' };
+const qtyTxt = (n) => `${Number(n).toLocaleString('ru-RU').replace(/\u00a0/g, ' ')} шт`;
+
+app.get('/api/stock', wrap(async (req, res) => {
+  const st = await stockState();
+  const moves = await q(`SELECT m.*, m.move_date::text AS move_date, p.name AS product_name FROM stock_moves m JOIN products p ON p.id=m.product_id
+    ORDER BY m.id DESC LIMIT 40`);
+  res.json({ ...st, moves });
+}));
+app.get('/api/stock/:pid', wrap(async (req, res) => {
+  const pid = intId(req.params.pid);
+  const st = await stockState();
+  const prod = st.products.find((x) => x.id === pid);
+  if (!prod) return res.status(404).json({ error: 'Товар не найден' });
+  const history = await q(`
+    SELECT 'm' AS src, m.id, m.type, m.qty, m.move_date::text AS d, m.note, m.created_by, m.created_by_id, m.created_at, NULL AS shop_name, NULL::int AS op_id
+      FROM stock_moves m WHERE m.product_id=$1
+    UNION ALL
+    SELECT 'o', i.id, o.type, i.qty, o.op_date::text, o.note, o.created_by, o.created_by_id, o.created_at, s.name, o.id
+      FROM operation_items i JOIN operations o ON o.id=i.operation_id JOIN shops s ON s.id=o.shop_id
+      WHERE i.product_id=$1 AND o.type IN ('delivery','return') AND ($2::timestamptz IS NULL OR o.created_at >= $2::timestamptz)
+    ORDER BY d DESC, created_at DESC LIMIT 300`, [pid, st.start]);
+  res.json({ start: st.start, product: prod, history });
+}));
+app.post('/api/stock/moves', wrap(async (req, res) => {
+  const { type, move_date, note } = req.body || {};
+  if (!['in', 'writeoff'].includes(type)) throw bad('Неверный тип');
+  if (!isDate(move_date)) throw bad('Неверная дата');
+  const items = (Array.isArray(req.body.items) ? req.body.items : [])
+    .map((it) => ({ product_id: intId(it.product_id), qty: qn(num(it.qty)) })).filter((it) => it.qty !== 0);
+  if (!items.length) throw bad('Укажите количество хотя бы у одного товара');
+  if (items.some((it) => !(it.qty > 0) || it.qty > 1e7)) throw bad('Количество должно быть больше нуля');
+  const names = Object.fromEntries((await q('SELECT id, name FROM products')).map((r) => [r.id, r.name]));
+  if (items.some((it) => !names[it.product_id])) throw bad('Товар не найден');
+  const nt = String(note || '').trim().slice(0, 300) || null;
+  const ids = await db.tx(async (t) => {
+    const out = [];
+    for (const it of items) {
+      const [r] = await t.query('INSERT INTO stock_moves (product_id, type, qty, move_date, note, created_by, created_by_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
+        [it.product_id, type, it.qty, move_date, nt, req.user || null, req.uid || null]);
+      out.push(r.id);
+    }
+    return out;
+  });
+  const total = items.reduce((a, it) => a + it.qty, 0);
+  await act(req, 'stock.' + type, { id: ids[0], text: items.map((it) => `${names[it.product_id]} ${qtyTxt(it.qty)}`).join(', ') + ` · всего ${qtyTxt(total)}` + (nt ? ` · ${nt}` : '') });
+  res.json({ ok: true, ids });
+}));
+// пересчёт: человек вводит фактический остаток, сервер записывает разницу как поправку
+app.post('/api/stock/count', wrap(async (req, res) => {
+  const { move_date, note } = req.body || {};
+  if (!isDate(move_date)) throw bad('Неверная дата');
+  const items = (Array.isArray(req.body.items) ? req.body.items : [])
+    .filter((it) => it && String(it.actual ?? '').trim() !== '')
+    .map((it) => ({ product_id: intId(it.product_id), actual: qn(num(it.actual)) }));
+  if (!items.length) throw bad('Введите фактическое количество хотя бы у одного товара');
+  if (items.some((it) => !(it.actual >= 0))) throw bad('Количество не может быть отрицательным');
+  const nt = String(note || '').trim().slice(0, 300) || null;
+  const changes = await db.tx(async (t) => {
+    const st = await stockState(t);
+    const out = [];
+    for (const it of items) {
+      const pr = st.products.find((x) => x.id === it.product_id);
+      if (!pr) throw bad('Товар не найден');
+      // самый первый пересчёт сам задаёт дату начала склада — тогда «по учёту» считаем с нуля
+      const was = st.start ? pr.left : 0;
+      const diff = qn(it.actual - was);
+      if (diff === 0) continue;
+      await t.query('INSERT INTO stock_moves (product_id, type, qty, move_date, note, created_by, created_by_id) VALUES ($1,\'adjust\',$2,$3,$4,$5,$6)',
+        [it.product_id, diff, move_date, nt, req.user || null, req.uid || null]);
+      out.push(`${pr.name}: ${qtyTxt(was)} → ${qtyTxt(it.actual)}`);
+    }
+    return out;
+  });
+  if (changes.length) await act(req, 'stock.count', { text: changes.join(', ') + (nt ? ` · ${nt}` : '') });
+  res.json({ ok: true, changed: changes.length });
+}));
+app.delete('/api/stock/moves/:id', wrap(async (req, res) => {
+  const id = intId(req.params.id);
+  const [m] = await q('SELECT m.*, m.move_date::text AS move_date, p.name FROM stock_moves m JOIN products p ON p.id=m.product_id WHERE m.id=$1', [id]);
+  if (!m) return res.status(404).json({ error: 'Запись склада не найдена' });
+  await q('DELETE FROM stock_moves WHERE id=$1', [id]);
+  await act(req, 'stock.delete', { id, text: `${MOVE_RU[m.type]} · ${m.name} ${qtyTxt(m.qty)} · от ${m.move_date.split('-').reverse().join('.')}` + (m.created_by ? ` · вносил(а) ${m.created_by}` : '') });
+  res.json({ ok: true });
+}));
+
 // удалить можно только «пустой» профиль: без записей и без действий, кроме входов
 app.delete('/api/users/:id', wrap(async (req, res) => {
   const id = intId(req.params.id);

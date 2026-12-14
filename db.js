@@ -97,6 +97,17 @@ CREATE TABLE IF NOT EXISTS activity (
 CREATE INDEX IF NOT EXISTS idx_act_at ON activity (at);
 CREATE INDEX IF NOT EXISTS idx_act_user ON activity (user_id);
 CREATE INDEX IF NOT EXISTS idx_act_shop ON activity (shop_id);
+-- склад: приход, списание, поправка после пересчёта (отгрузки и возвраты берутся из записей)
+CREATE TABLE IF NOT EXISTS stock_moves (
+  id SERIAL PRIMARY KEY,
+  product_id INT NOT NULL REFERENCES products(id),
+  type TEXT NOT NULL CHECK (type IN ('in','writeoff','adjust')),
+  qty NUMERIC(12,2) NOT NULL,
+  move_date DATE NOT NULL,
+  note TEXT, created_by TEXT, created_by_id INT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_sm_prod ON stock_moves (product_id);
 -- профили для тех, кто уже вносил записи, и привязка их записей
 INSERT INTO users (name) SELECT DISTINCT ON (lower(created_by)) created_by FROM operations
   WHERE created_by IS NOT NULL AND btrim(created_by) <> '' ON CONFLICT ((lower(name))) DO NOTHING;
