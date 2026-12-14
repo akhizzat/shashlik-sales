@@ -432,3 +432,9 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .bars .qty-total { margin-top: 4px; }
 @media (max-width: 360px) { .shop-actions .btn { padding-left: 6px; padding-right: 6px; font-size: 13px; gap: 5px; min-width: 0; } }
 .tbl td.nw { white-space: nowrap; }
+
+.totals-bar .tot-qty { flex-basis: 100%; display: flex; justify-content: space-between; align-items: center; background: #fff7ed; border-radius: 12px; padding: 10px 14px; font-size: 14px; font-weight: 700; color: var(--muted); }
+.totals-bar .tot-qty b { display: inline; color: var(--accent); font-size: 20px; }
+.op-qty { display: inline-block; margin-top: 5px; font-size: 12.5px; font-weight: 600; color: var(--muted); background: #fff7ed; border-radius: 8px; padding: 2px 8px; }
+.op-qty b { color: var(--accent); font-weight: 800; }
+.op-qty.return { background: #eff6ff; } .op-qty.return b { color: var(--blue, #2563eb); }

@@ -532,7 +532,8 @@
         <div class="op" data-op="${o.id}">
           <div class="op-ic ${o.type}">${typeIcon(o.type)}</div>
           <div class="op-body"><div class="t">${showShop ? esc(o.shop_name) : TYPES[o.type].name}${showShop ? `<span class="badge ${TYPES[o.type].badge}">${TYPES[o.type].name}</span>` : ''}</div>
-            <div class="d">${o.type === 'payment' ? esc(o.method || '') : o.items.map((i) => `${esc(i.product_name)} × ${fmt(i.qty, 2)}`).join(', ')}${o.note ? ' · ' + esc(o.note) : ''}</div></div>
+            <div class="d">${o.type === 'payment' ? esc(o.method || '') : o.items.map((i) => `${esc(i.product_name)} × ${fmt(i.qty, 2)}`).join(', ')}${o.note ? ' · ' + esc(o.note) : ''}</div>
+            ${o.type === 'payment' || !o.items.length ? '' : `<div class="op-qty ${o.type}">${o.type === 'return' ? 'Возвращено' : 'Всего'}: <b>${fmt(o.items.reduce((a, i) => a + +i.qty, 0), 2)} шт</b></div>`}</div>
           <div class="op-amt ${o.type}">${o.type === 'delivery' ? '' : o.type === 'return' ? '−' : '+'}${money(o.amount)}<small>${esc(o.created_by || '')}</small></div>
         </div>`).join('')}</div></div>`;
     }).join('');
@@ -561,7 +562,7 @@
       const qs = new URLSearchParams(Object.entries(J).filter(([, x]) => x)).toString();
       const r = await api('/operations?limit=500&' + qs); last = r;
       const t = r.totals;
-      $('#tot').innerHTML = `<div>Записей<b>${fmt(t.cnt)}</b></div><div>Продано штук<b style="color:var(--accent)">${fmt(t.qty, 1)}</b></div><div>Отгружено<b style="color:var(--accent)">${money(t.delivered)}</b></div><div>Возвраты<b style="color:var(--blue)">${money(t.returned)}</b></div><div>Оплачено<b style="color:var(--green)">${money(t.paid)}</b></div>`;
+      $('#tot').innerHTML = `<div class="tot-qty"><span>Продано всего</span><b>${fmt(t.qty, 1)} шт</b></div><div>Записей<b>${fmt(t.cnt)}</b></div><div>Отгружено<b style="color:var(--accent)">${money(t.delivered)}</b></div><div>Возвраты<b style="color:var(--blue)">${money(t.returned)}</b></div><div>Оплачено<b style="color:var(--green)">${money(t.paid)}</b></div>`;
       if (!r.operations.length) { $('#ops').innerHTML = `<div class="card empty"><div class="ico">📝</div><b>Записей нет</b>Добавьте первую отгрузку или измените фильтры<br><br><a href="#/new" class="btn btn-primary">${I.plus} Новая запись</a></div>`; return; }
       const rows = opRows(r.operations, load);
       $('#ops').innerHTML = rows.html + (r.operations.length >= 500 ? '<p class="muted" style="text-align:center">Показаны последние 500 записей — уточните фильтры</p>' : '');
