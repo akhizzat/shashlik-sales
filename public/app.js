@@ -251,9 +251,9 @@
         <div class="chart" id="chart"></div></div>
       <div class="grid g-2" style="margin-top:16px">
         <div class="card"><div class="card-head"><h3>Магазины за период</h3><a href="#/report" class="muted">Отчёт →</a></div>
-          ${st.byShop.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Магазин</th><th class="r">Продажи</th><th class="r">Оплачено</th></tr></thead><tbody>
-            ${st.byShop.map((s) => `<tr class="click" data-shop="${s.id}"><td><b>${esc(s.name)}</b></td><td class="r">${money(s.sales)}</td><td class="r">${money(s.paid)}</td></tr>`).join('')}
-          </tbody></table></div>` : '<div class="empty">Нет операций за период</div>'}
+          ${st.byShop.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Магазин</th><th class="r">Штук</th><th class="r">Продажи</th><th class="r hide-m">Оплачено</th></tr></thead><tbody>
+            ${st.byShop.map((s) => `<tr class="click" data-shop="${s.id}"><td><b>${esc(s.name)}</b></td><td class="r"><b style="color:var(--accent)">${fmt(s.qty, 1)}</b></td><td class="r nw">${short(s.sales)}</td><td class="r hide-m nw">${short(s.paid)}</td></tr>`).join('')}
+          </tbody><tfoot><tr><td>Всего</td><td class="r">${fmt(st.byShop.reduce((a, s) => a + +s.qty, 0), 1)}</td><td class="r nw">${short(st.byShop.reduce((a, s) => a + +s.sales, 0))}</td><td class="r hide-m nw">${short(st.byShop.reduce((a, s) => a + +s.paid, 0))}</td></tr></tfoot></table></div>` : '<div class="empty">Нет операций за период</div>'}
         </div>
         <div class="card"><div class="card-head"><h3>Долги магазинов</h3><a href="#/shops" class="muted">Все →</a></div>
           ${debtors.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Магазин</th><th class="r">Долг</th><th class="r hide-m">Последняя</th></tr></thead><tbody>
@@ -526,7 +526,8 @@
     const html = Object.entries(groups).map(([d, list]) => {
       const sales = list.reduce((s, o) => s + (o.type === 'delivery' ? +o.amount : o.type === 'return' ? -o.amount : 0), 0);
       const paid = list.filter((o) => o.type === 'payment').reduce((s, o) => s + +o.amount, 0);
-      return `<div class="day-group"><div class="day-title"><span>${dateHuman(d, true)}</span><span>${sales ? 'продажи ' + short(sales) : ''}${sales && paid ? ' · ' : ''}${paid ? 'оплаты ' + short(paid) : ''}</span></div>
+      const qty = list.reduce((s, o) => s + (o.type === 'payment' ? 0 : (o.type === 'return' ? -1 : 1) * o.items.reduce((a, i) => a + +i.qty, 0)), 0);
+      return `<div class="day-group"><div class="day-title"><span>${dateHuman(d, true)}</span><span>${qty ? `<b style="color:var(--accent)">${fmt(qty, 1)} шт</b> · ` : ''}${sales ? 'продажи ' + short(sales) : ''}${sales && paid ? ' · ' : ''}${paid ? 'оплаты ' + short(paid) : ''}</span></div>
       <div class="card">${list.map((o) => `
         <div class="op" data-op="${o.id}">
           <div class="op-ic ${o.type}">${typeIcon(o.type)}</div>
@@ -560,7 +561,7 @@
       const qs = new URLSearchParams(Object.entries(J).filter(([, x]) => x)).toString();
       const r = await api('/operations?limit=500&' + qs); last = r;
       const t = r.totals;
-      $('#tot').innerHTML = `<div>Записей<b>${fmt(t.cnt)}</b></div><div>Отгружено<b style="color:var(--accent)">${money(t.delivered)}</b></div><div>Возвраты<b style="color:var(--blue)">${money(t.returned)}</b></div><div>Оплачено<b style="color:var(--green)">${money(t.paid)}</b></div>`;
+      $('#tot').innerHTML = `<div>Записей<b>${fmt(t.cnt)}</b></div><div>Продано штук<b style="color:var(--accent)">${fmt(t.qty, 1)}</b></div><div>Отгружено<b style="color:var(--accent)">${money(t.delivered)}</b></div><div>Возвраты<b style="color:var(--blue)">${money(t.returned)}</b></div><div>Оплачено<b style="color:var(--green)">${money(t.paid)}</b></div>`;
       if (!r.operations.length) { $('#ops').innerHTML = `<div class="card empty"><div class="ico">📝</div><b>Записей нет</b>Добавьте первую отгрузку или измените фильтры<br><br><a href="#/new" class="btn btn-primary">${I.plus} Новая запись</a></div>`; return; }
       const rows = opRows(r.operations, load);
       $('#ops').innerHTML = rows.html + (r.operations.length >= 500 ? '<p class="muted" style="text-align:center">Показаны последние 500 записей — уточните фильтры</p>' : '');
@@ -633,7 +634,8 @@
         <div class="seg" id="ssort"><button data-s="debt" class="on">По долгу</button><button data-s="name">По имени</button><button data-s="sales">По продажам</button></div></div>
       <div id="slist"></div>`;
     const totalDebt = S.shops.reduce((s, x) => s + x.balance, 0);
-    $('#ssub').textContent = `${S.shops.length} магазинов · общий долг ${money(totalDebt)}`;
+    const totalQty = S.shops.reduce((s, x) => s + +x.qty, 0);
+    $('#ssub').textContent = `${S.shops.length} магазинов · продано ${fmt(totalQty, 1)} шт · общий долг ${money(totalDebt)}`;
     const render = () => {
       let list = S.shops.filter((s) => !q || (s.name + ' ' + (s.address || '') + ' ' + (s.contact || '')).toLowerCase().includes(q));
       list = list.sort((a, b) => (b.active - a.active) || (sort === 'name' ? a.name.localeCompare(b.name, 'ru') : sort === 'sales' ? (b.delivered - b.returned) - (a.delivered - a.returned) : b.balance - a.balance));
@@ -643,8 +645,9 @@
             <div style="min-width:0;flex:1"><div class="nm">${esc(s.name)}${s.active ? '' : ' <span class="badge" style="background:#eee">архив</span>'}</div><div class="ad">${esc(s.address || s.phone || 'Адрес не указан')}</div></div></div>
           <div class="nums">
             <div><small>Долг</small><b class="debt-pill ${Math.round(s.balance) > 0 ? 'has' : 'zero'}">${money(s.balance)}</b></div>
-            <div><small>Всего продано</small><b>${short(s.delivered - s.returned)}</b></div>
+            <div><small>Продано на сумму</small><b>${short(s.delivered - s.returned)}</b></div>
           </div>
+          <div class="shop-qty"><span>Продано всего</span><b>${fmt(s.qty, 1)} шт</b></div>
           <div class="muted" style="font-size:12.5px">Последняя операция: ${s.last_date ? dateHuman(s.last_date) : 'нет'}</div>
         </div>`).join('')}</div>`
         : `<div class="card empty"><div class="ico">🏪</div><b>${q ? 'Ничего не найдено' : 'Магазинов пока нет'}</b>${q ? '' : 'Добавьте первый магазин, чтобы записывать продажи'}</div>`;
@@ -671,7 +674,7 @@
             <a class="btn btn-primary" href="#/new?type=delivery&shop=${s.id}">${I.truck} Отгрузка</a></div>
         </div>
         <div class="kpis k4">
-          <div class="card kpi c-delivery"><div class="lbl"><i></i>Отгружено всего</div><div class="val">${short(s.delivered)}<small>сум</small></div><div class="hint">${money(s.delivered)}</div></div>
+          <div class="card kpi c-delivery"><div class="lbl"><i></i>Отгружено всего</div><div class="val">${short(s.delivered)}<small>сум</small></div><div class="hint">${money(s.delivered)} · продано ${fmt(s.qty, 1)} шт</div></div>
           <div class="card kpi c-return"><div class="lbl"><i></i>Возвраты</div><div class="val">${short(s.returned)}<small>сум</small></div><div class="hint">${money(s.returned)}</div></div>
           <div class="card kpi c-payment"><div class="lbl"><i></i>Оплачено</div><div class="val">${short(s.paid)}<small>сум</small></div><div class="hint">${money(s.paid)}</div></div>
           <div class="card kpi hl"><div class="lbl"><i style="background:#fb923c"></i>${s.balance >= 0 ? 'Долг магазина' : 'Переплата'}</div><div class="val">${short(Math.abs(s.balance))}<small>сум</small></div><div class="hint">${money(Math.abs(s.balance))}</div></div>
@@ -686,9 +689,10 @@
               <div>${I.pin}<span>${esc(s.address) || '<span class="faint">не указан</span>'}</span></div>
               ${s.note ? `<div>${I.note}<span>${esc(s.note)}</span></div>` : ''}
             </div></div>
-            <div class="card"><div class="card-head"><h3>Товары за всё время</h3></div>
+            <div class="card"><div class="card-head"><h3>Товары за всё время</h3><span class="muted" style="font-weight:700;color:var(--accent)">${fmt(s.qty, 1)} шт</span></div>
               ${s.products.length ? `<div class="bars">${s.products.map((p) => `<div class="bar-row"><div class="top"><span>${esc(p.name)} <span class="faint" style="font-weight:600">· ${fmt(p.delivered_qty - p.returned_qty, 2)} шт${+p.returned_qty ? ` (возвр. ${fmt(p.returned_qty, 2)})` : ''}</span></span><span>${short(p.sum)}</span></div>
-                <div class="bar-track"><div class="bar-fill" style="width:${Math.max(2, (p.sum / maxP) * 100)}%"></div></div></div>`).join('')}</div>` : '<div class="empty">Нет данных</div>'}
+                <div class="bar-track"><div class="bar-fill" style="width:${Math.max(2, (p.sum / maxP) * 100)}%"></div></div></div>`).join('')}
+                <div class="qty-row qty-total"><div class="qn"><b>Всего</b></div><div class="qv"><b>${fmt(s.qty, 1)} <small>шт</small></b><span>${money(s.delivered - s.returned)}</span></div></div></div>` : '<div class="empty">Нет данных</div>'}
             </div>
           </div>
         </div>`;

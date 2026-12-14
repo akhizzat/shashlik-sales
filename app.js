@@ -102,7 +102,8 @@ const BAL_SQL = `
     COALESCE(SUM(CASE WHEN o.type='delivery' THEN o.amount END),0) AS delivered,
     COALESCE(SUM(CASE WHEN o.type='return' THEN o.amount END),0) AS returned,
     COALESCE(SUM(CASE WHEN o.type='payment' THEN o.amount END),0) AS paid,
-    MAX(o.op_date) AS last_date
+    MAX(o.op_date) AS last_date,
+    (SELECT COALESCE(SUM(CASE WHEN o.type='delivery' THEN i.qty WHEN o.type='return' THEN -i.qty ELSE 0 END),0) FROM operation_items i JOIN operations o ON o.id=i.operation_id WHERE o.shop_id=s.id) AS qty
   FROM shops s LEFT JOIN operations o ON o.shop_id = s.id`;
 app.get('/api/shops', wrap(async (req, res) => {
   const rows = await q(BAL_SQL + ' GROUP BY s.id ORDER BY s.active DESC, s.name');
@@ -179,6 +180,9 @@ app.get('/api/operations', wrap(async (req, res) => {
       COALESCE(SUM(CASE WHEN o.type='payment' THEN o.amount END),0) AS paid,
       COUNT(*)::int AS cnt
     FROM operations o JOIN shops s ON s.id=o.shop_id ${f.sql}`, f.args);
+  const [tq] = await q(`SELECT COALESCE(SUM(CASE WHEN o.type='delivery' THEN i.qty WHEN o.type='return' THEN -i.qty ELSE 0 END),0) AS qty
+    FROM operation_items i JOIN operations o ON o.id=i.operation_id JOIN shops s ON s.id=o.shop_id ${f.sql}`, f.args);
+  tot.qty = tq.qty;
   res.json({ operations: ops, totals: tot });
 }));
 app.get('/api/operations/:id', wrap(async (req, res) => {
@@ -259,6 +263,10 @@ app.get('/api/stats', wrap(async (req, res) => {
       COALESCE(SUM(CASE WHEN o.type='payment' THEN o.amount ELSE 0 END),0) AS paid
     FROM shops s JOIN operations o ON o.shop_id=s.id ${f.sql}
     GROUP BY s.id ORDER BY sales DESC`, f.args);
+  const shopQty = await q(`SELECT o.shop_id, SUM(CASE WHEN o.type='delivery' THEN i.qty WHEN o.type='return' THEN -i.qty ELSE 0 END) AS qty
+    FROM operation_items i JOIN operations o ON o.id=i.operation_id ${f.sql} GROUP BY o.shop_id`, f.args);
+  const qm = Object.fromEntries(shopQty.map((r) => [r.shop_id, r.qty]));
+  byShop.forEach((s) => (s.qty = qm[s.id] || 0));
   res.json({ totals: { ...totals, qty: qty.qty, debt: debt.debt }, daily, byProduct, byShop });
 }));
 
