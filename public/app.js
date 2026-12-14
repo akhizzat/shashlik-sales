@@ -152,7 +152,7 @@
       <aside class="sidebar">
         <div class="brand"><div class="brand-logo">${LOGO}</div><div><b>Шашлык · Учёт</b><small>продажи по магазинам</small></div></div>
         <a href="#/new" class="btn btn-primary btn-block side-cta">${I.plus} Новая запись</a>
-        <nav class="side-nav">${NAV.map((n) => `<a href="${n.href}" class="${active === n.key ? 'active' : ''}">${n.icon}${n.label}</a>`).join('')}</nav>
+        <nav class="side-nav">${NAV.map((n) => `<a href="${n.href}" class="${active === n.key ? 'active' : ''}">${n.icon}${n.label}</a>`).join('')}<a href="/instrukciya.pdf" target="_blank" rel="noopener">${I.note}Инструкция</a></nav>
         <div class="side-foot"><div class="avatar">${esc(initials(S.user))}</div><div class="who"><b>${esc(S.user)}</b><small>в системе</small></div>
           <button class="icon-btn" title="Выйти" id="logout">${I.out}</button></div>
       </aside>
@@ -786,6 +786,7 @@
       <div class="card more-list">
         <a href="#/report">${I.chart}Отчёт по магазинам и товарам<span class="chev">${I.chev.replace('<svg', '<svg style="width:18px;height:18px;color:var(--faint)"')}</span></a>
         <a href="#/products">${I.tag}Товары и цены<span class="chev">${I.chev.replace('<svg', '<svg style="width:18px;height:18px;color:var(--faint)"')}</span></a>
+        <a href="/instrukciya.pdf" target="_blank" rel="noopener">${I.note}Инструкция (PDF)<span class="chev">${I.chev.replace('<svg', '<svg style="width:18px;height:18px;color:var(--faint)"')}</span></a>
         <a href="#/shops">${I.shop}Магазины<span class="chev">${I.chev.replace('<svg', '<svg style="width:18px;height:18px;color:var(--faint)"')}</span></a>
         <a href="javascript:void 0" id="lo" style="color:var(--red)">${I.out.replace('<svg', '<svg style="color:var(--red)"')}Выйти</a>
       </div>`;

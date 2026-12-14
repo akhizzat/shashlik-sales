@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Шашлык · Учёт продаж — инструкция</title>
+<style>
+  @page { size: A4; margin: 16mm 15mm 16mm 15mm; }
+  @page :first { margin: 0; }
+  * { box-sizing: border-box; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0; font-family: 'Segoe UI', 'Segoe UI Variable', Arial, sans-serif; color: #1c1917; font-size: 10.6pt; line-height: 1.5; }
+  h1, h2, h3 { margin: 0; letter-spacing: -.01em; }
+  b { font-weight: 700; }
+
+  /* cover */
+  .cover { height: 297mm; width: 210mm; position: relative; color: #fff; overflow: hidden; page-break-after: always;
+    background: radial-gradient(130mm 90mm at 10% 0%, rgba(249,115,22,.55), transparent 70%), radial-gradient(120mm 90mm at 100% 100%, rgba(234,88,12,.35), transparent 70%), #1c1917; }
+  .cover .in { position: absolute; left: 22mm; right: 22mm; top: 50mm; }
+  .logo { width: 22mm; height: 22mm; border-radius: 6mm; background: linear-gradient(135deg,#f97316,#c2410c); display: flex; align-items: center; justify-content: center; margin-bottom: 12mm; }
+  .cover h1 { font-size: 34pt; line-height: 1.1; font-weight: 800; }
+  .cover .sub { font-size: 14pt; color: #d6d3d1; margin-top: 5mm; }
+  .cover .box { margin-top: 18mm; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.18); border-radius: 5mm; padding: 7mm 8mm; }
+  .cover .box div { display: flex; gap: 6mm; padding: 2mm 0; font-size: 12pt; }
+  .cover .box span { color: #a8a29e; width: 34mm; flex-shrink: 0; }
+  .cover .box b { color: #fdba74; }
+  .cover .line { border-bottom: 1.5px dashed #a8a29e; width: 40mm; display: inline-block; height: 5mm; }
+  .cover .foot { position: absolute; left: 22mm; right: 22mm; bottom: 18mm; color: #a8a29e; font-size: 10pt; }
+
+  /* contents */
+  .toc { page-break-after: always; }
+  .toc h2 { font-size: 20pt; margin-bottom: 6mm; }
+  .toc ol { margin: 0; padding: 0; list-style: none; counter-reset: t; columns: 1; }
+  .toc li { counter-increment: t; display: flex; gap: 4mm; padding: 2.6mm 0; border-bottom: 1px solid #ebe6df; font-size: 12pt; }
+  .toc li::before { content: counter(t); width: 8mm; height: 8mm; border-radius: 2.5mm; background: #fff1e6; color: #c2410c; font-weight: 700; display: flex; align-items: center; justify-content: center; font-size: 10.5pt; flex-shrink: 0; }
+  .toc li small { color: #78716c; margin-left: auto; font-size: 10pt; align-self: center; }
+
+  .terms { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; margin-top: 9mm; }
+  .term { border: 1px solid #ebe6df; border-radius: 4mm; padding: 4mm 5mm; }
+  .term h3 { font-size: 11.5pt; display: flex; align-items: center; gap: 2.5mm; margin-bottom: 1mm; }
+  .term h3 i { width: 3mm; height: 3mm; border-radius: 50%; display: inline-block; }
+  .term p { margin: 0; color: #57534e; font-size: 10pt; }
+  .formula { grid-column: 1 / -1; background: #1c1917; color: #fff; border-radius: 4mm; padding: 5mm 6mm; font-size: 11.5pt; }
+  .formula b { color: #fdba74; }
+
+  /* sections */
+  section { page-break-inside: avoid; break-inside: avoid; margin-bottom: 9mm; }
+  section.br { page-break-before: always; }
+  .sh { display: flex; align-items: center; gap: 3.5mm; margin-bottom: 4mm; }
+  .num { width: 10mm; height: 10mm; border-radius: 3mm; background: #ea580c; color: #fff; font-weight: 800; font-size: 13pt; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .sh h2 { font-size: 17pt; font-weight: 800; }
+  .row { display: flex; gap: 7mm; align-items: flex-start; }
+  .txt { flex: 1; min-width: 0; }
+  .txt p { margin: 0 0 2.5mm; }
+  .shots { display: flex; gap: 4mm; flex-shrink: 0; }
+  .phone { width: 52mm; border-radius: 5mm; border: 2.2mm solid #1c1917; overflow: hidden; background: #1c1917; box-shadow: 0 2mm 6mm rgba(0,0,0,.12); }
+  .phone img { width: 100%; display: block; }
+  .cap { text-align: center; font-size: 8.5pt; color: #78716c; margin-top: 1.5mm; }
+
+  ol.steps { margin: 0 0 3mm; padding: 0; list-style: none; counter-reset: s; }
+  ol.steps > li { counter-increment: s; position: relative; padding: 0 0 2.2mm 9mm; }
+  ol.steps > li::before { content: counter(s); position: absolute; left: 0; top: .2mm; width: 6mm; height: 6mm; border-radius: 50%; background: #1c1917; color: #fff; font-size: 8.5pt; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  ul { margin: 0 0 3mm; padding-left: 5mm; }
+  ul li { margin-bottom: 1.2mm; }
+  .tip, .warn { border-radius: 3.5mm; padding: 3mm 4mm; margin: 2mm 0 3mm; font-size: 10pt; }
+  .tip { background: #fff7ed; border-left: 1.2mm solid #f97316; }
+  .warn { background: #fef2f2; border-left: 1.2mm solid #dc2626; }
+  .tip b:first-child, .warn b:first-child { display: block; margin-bottom: .5mm; }
+  .k { display: inline-block; border: 1px solid #d6d3d1; background: #faf8f5; border-radius: 1.5mm; padding: 0 1.8mm; font-weight: 700; font-size: 9.6pt; white-space: nowrap; }
+  .o { color: #c2410c; font-weight: 700; } .g { color: #15803d; font-weight: 700; } .bl { color: #2563eb; font-weight: 700; }
+
+  .faq h3 { font-size: 11.5pt; margin: 4mm 0 1mm; }
+  .faq p { margin: 0; color: #44403c; }
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <div class="in">
+    <div class="logo"><svg viewBox="0 0 24 24" width="56" height="56" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M4 20 20 4"/><rect x="5.5" y="11.5" width="5" height="5" rx="1.6" transform="rotate(45 8 14)" fill="#fff" stroke="none"/><rect x="9.5" y="7.5" width="5" height="5" rx="1.6" transform="rotate(45 12 10)" fill="#fde68a" stroke="none"/><rect x="13.5" y="3.5" width="5" height="5" rx="1.6" transform="rotate(45 16 6)" fill="#fff" stroke="none"/></svg></div>
+    <h1>Учёт продаж шашлыка</h1>
+    <div class="sub">Инструкция по использованию сайта: отгрузки в магазины, возвраты, оплаты и долги</div>
+    <div class="box">
+      <div><span>Адрес сайта</span><b>shashlik-sales.vercel.app</b></div>
+      <div><span>PIN-код</span><span class="line"></span><span style="width:auto;color:#a8a29e;font-size:10pt">(сообщит администратор)</span></div>
+      <div><span>Работает на</span>телефоне, планшете и компьютере</div>
+    </div>
+  </div>
+  <div class="foot">Версия от 14 декабря 2026 · Скриншоты сделаны на примерных данных</div>
+</div>
+
+<div class="toc">
+  <h2>Содержание</h2>
+  <ol>
+    <li>Вход на сайт и значок на телефоне <small>стр. 3</small></li>
+    <li>Меню сайта <small>стр. 3</small></li>
+    <li>Отгрузка товара в магазин <small>стр. 4</small></li>
+    <li>Возврат товара из магазина <small>стр. 5</small></li>
+    <li>Оплата от магазина <small>стр. 5</small></li>
+    <li>Журнал: поиск, изменение и удаление записей <small>стр. 6</small></li>
+    <li>Магазины и их долги <small>стр. 7</small></li>
+    <li>Главная страница: итоги за период <small>стр. 8</small></li>
+    <li>Отчёт по магазинам и товарам <small>стр. 9</small></li>
+    <li>Товары и цены <small>стр. 9</small></li>
+    <li>Частые вопросы <small>стр. 10</small></li>
+  </ol>
+
+  <div class="terms">
+    <div class="term"><h3><i style="background:#ea580c"></i>Отгрузка</h3><p>Вы привезли товар в магазин. Сумма отгрузки добавляется к долгу магазина.</p></div>
+    <div class="term"><h3><i style="background:#2563eb"></i>Возврат</h3><p>Магазин вернул товар (например, истёк срок). Сумма возврата уменьшает долг.</p></div>
+    <div class="term"><h3><i style="background:#15803d"></i>Оплата</h3><p>Магазин отдал деньги (наличными, переводом, картой). Оплата уменьшает долг.</p></div>
+    <div class="term"><h3><i style="background:#a855f7"></i>Порция</h3><p>Все товары считаются в порциях (поча). Цена указана за 1 порцию.</p></div>
+    <div class="formula">Долг магазина = <b>отгружено</b> − <b>возвраты</b> − <b>оплачено</b>. Сайт считает его сам, ничего вручную складывать не нужно.</div>
+  </div>
+</div>
+
+<section>
+  <div class="sh"><div class="num">1</div><h2>Вход на сайт</h2></div>
+  <div class="row">
+    <div class="txt">
+      <ol class="steps">
+        <li>Откройте в браузере телефона адрес <b>shashlik-sales.vercel.app</b>.</li>
+        <li>В поле <b>«Ваше имя»</b> напишите своё имя. Оно будет стоять под каждой записью, которую вы сделаете.</li>
+        <li>Введите <b>PIN-код</b> и нажмите <span class="k">Войти</span>.</li>
+      </ol>
+      <p>Вход запоминается: в следующий раз сайт откроется сразу, без PIN-кода.</p>
+      <div class="tip"><b>Совет: поставьте значок на экран телефона</b>
+        <b style="display:inline">iPhone (Safari):</b> кнопка «Поделиться» <span class="k">⬆</span> → «На экран „Домой“».<br>
+        <b style="display:inline">Android (Chrome):</b> меню <span class="k">⋮</span> → «Добавить на главный экран».<br>
+        Сайт будет открываться как обычное приложение.</div>
+      <div class="warn"><b>Важно</b>Пишите своё настоящее имя, чтобы было видно, кто сделал запись. Не сообщайте PIN-код посторонним.</div>
+    </div>
+    <div class="shots"><div><div class="phone"><img src="img/01-login.png"></div><div class="cap">Экран входа</div></div></div>
+  </div>
+</section>
+
+<section>
+  <div class="sh"><div class="num">2</div><h2>Меню сайта</h2></div>
+  <div class="row">
+    <div class="txt">
+      <p>На телефоне меню находится <b>внизу экрана</b>, на компьютере — слева.</p>
+      <ul>
+        <li><b>Главная</b> — итоги: сколько отгружено, получено денег, общий долг, график по дням.</li>
+        <li><b>Журнал</b> — все записи всех сотрудников, по дням.</li>
+        <li><span class="k" style="background:#ea580c;color:#fff;border-color:#ea580c">+</span> <b>большая оранжевая кнопка</b> — новая запись (отгрузка, возврат или оплата).</li>
+        <li><b>Магазины</b> — список магазинов с долгами.</li>
+        <li><b>Ещё</b> — отчёт, товары и цены, выход.</li>
+      </ul>
+    </div>
+    <div class="shots"><div><div class="phone"><img src="img/16-more.png"></div><div class="cap">Раздел «Ещё»</div></div></div>
+  </div>
+</section>
+
+<section class="br">
+  <div class="sh"><div class="num">3</div><h2>Отгрузка товара в магазин</h2></div>
+  <div class="row">
+    <div class="txt">
+      <p>Делайте эту запись каждый раз, когда привозите товар в магазин.</p>
+      <ol class="steps">
+        <li>Нажмите оранжевую кнопку <span class="k">+</span> внизу экрана.</li>
+        <li>Вверху должно быть выбрано <span class="o">Отгрузка</span>.</li>
+        <li>Выберите <b>магазин</b> из списка. Под ним сразу виден его текущий долг. Если магазина нет в списке — нажмите <span class="k">+</span> рядом и добавьте его.</li>
+        <li>Проверьте <b>дату</b>. По умолчанию стоит сегодня. Если запись за прошлый день — нажмите <span class="k">Вчера</span> или выберите дату в календаре.</li>
+        <li>У каждого товара кнопками <span class="k">−</span> <span class="k">+</span> укажите <b>количество порций</b>. Можно нажать на число и ввести его с клавиатуры.</li>
+        <li>Внизу экрана видна <b>итоговая сумма</b>. Нажмите <span class="k">Сохранить</span>.</li>
+      </ol>
+      <div class="tip"><b>Другая цена для этого магазина?</b>Нажмите на цену под названием товара и исправьте её. Новая цена применится только к этой записи, общий прайс не изменится.</div>
+      <p>Выбранные товары подсвечиваются оранжевым, под ними пишется сумма по строке. При желании внизу формы можно добавить <b>комментарий</b>.</p>
+    </div>
+    <div class="shots">
+      <div><div class="phone"><img src="img/04-new.png"></div><div class="cap">Выбор магазина и даты</div></div>
+    </div>
+  </div>
+  <div class="row" style="margin-top:5mm;justify-content:center">
+    <div><div class="phone"><img src="img/05-new-fill.png"></div><div class="cap">Количество порций и итог</div></div>
+  </div>
+</section>
+
+<section class="br">
+  <div class="sh"><div class="num">4</div><h2>Возврат товара из магазина</h2></div>
+  <div class="txt">
+    <p>Если магазин вернул товар, сделайте запись возврата. Это делается так же, как отгрузка:</p>
+    <ol class="steps">
+      <li>Нажмите <span class="k">+</span> и вверху выберите <span class="bl">Возврат</span>.</li>
+      <li>Выберите магазин и дату, укажите, сколько порций каких товаров вернули.</li>
+      <li>В комментарии можно указать причину (например, «истёк срок»). Нажмите <span class="k">Сохранить</span>.</li>
+    </ol>
+    <p>Сумма возврата вычтется из долга магазина и из продаж.</p>
+  </div>
+</section>
+
+<section>
+  <div class="sh"><div class="num">5</div><h2>Оплата от магазина</h2></div>
+  <div class="row">
+    <div class="txt">
+      <p>Делайте эту запись, когда магазин отдаёт деньги.</p>
+      <ol class="steps">
+        <li>Нажмите <span class="k">+</span> и вверху выберите <span class="g">Оплата</span>.</li>
+        <li>Выберите магазин и дату.</li>
+        <li>Введите <b>сумму</b>. Если магазин гасит весь долг — нажмите кнопку <span class="k">Весь долг: …</span>, сумма подставится сама.</li>
+        <li>Выберите способ: <b>Наличные, Перевод, Карта</b> или <b>Другое</b>.</li>
+        <li>Нажмите <span class="k">Сохранить</span>.</li>
+      </ol>
+      <div class="tip"><b>Можно открыть из карточки магазина</b>В разделе «Магазины» откройте нужный магазин и нажмите <span class="k">Оплата</span> или <span class="k">Отгрузка</span> — магазин уже будет выбран.</div>
+    </div>
+    <div class="shots"><div><div class="phone"><img src="img/06-pay.png"></div><div class="cap">Запись оплаты</div></div></div>
+  </div>
+</section>
+
+<section class="br">
+  <div class="sh"><div class="num">6</div><h2>Журнал записей</h2></div>
+  <div class="row">
+    <div class="txt">
+      <p>В журнале собраны <b>все записи всех сотрудников</b>, сгруппированные по дням. Справа от каждой записи — сумма, под ней — <b>имя того, кто её внёс</b>.</p>
+      <ul>
+        <li><b>Поиск</b> — по названию магазина, комментарию или имени сотрудника.</li>
+        <li><b>Фильтры</b> — по магазину, по типу (отгрузки / возвраты / оплаты) и по датам «с» и «по».</li>
+        <li>Над списком показаны итоги по найденным записям.</li>
+      </ul>
+      <p><b>Посмотреть, исправить или удалить запись:</b></p>
+      <ol class="steps">
+        <li>Нажмите на запись — откроется окно со всеми товарами, ценами и суммой.</li>
+        <li><span class="k">Изменить</span> — откроется форма, исправьте и нажмите «Сохранить».</li>
+        <li><span class="k">Удалить</span> — сайт попросит подтвердить удаление.</li>
+      </ol>
+      <div class="warn"><b>Удалённую запись вернуть нельзя</b>Если ошиблись в количестве или цене — лучше нажмите «Изменить».</div>
+    </div>
+    <div class="shots">
+      <div><div class="phone"><img src="img/08-journal-list.png"></div><div class="cap">Список записей</div></div>
+    </div>
+  </div>
+  <div class="row" style="margin-top:5mm;justify-content:center">
+    <div><div class="phone"><img src="img/07-journal.png"></div><div class="cap">Поиск и фильтры</div></div>
+    <div><div class="phone"><img src="img/09-op.png"></div><div class="cap">Окно записи</div></div>
+  </div>
+</section>
+
+<section class="br">
+  <div class="sh"><div class="num">7</div><h2>Магазины и их долги</h2></div>
+  <div class="row">
+    <div class="txt">
+      <p>В разделе <b>«Магазины»</b> у каждого магазина видно: <span class="pos" style="color:#dc2626;font-weight:700">долг</span>, сколько всего продано и дату последней операции. Сортировка — по долгу, по имени или по продажам.</p>
+      <p><b>Добавить магазин:</b> нажмите <span class="k">+ Магазин</span>, впишите название (обязательно), а также адрес, телефон и контактное лицо, если знаете. Нажмите «Сохранить».</p>
+      <p><b>Карточка магазина</b> (нажмите на магазин):</p>
+      <ul>
+        <li>сколько отгружено, возвращено, оплачено и <b>текущий долг</b>;</li>
+        <li>кнопки <span class="k">Отгрузка</span> и <span class="k">Оплата</span> для быстрой записи;</li>
+        <li>история всех операций и какие товары берёт магазин;</li>
+        <li>телефон — нажмите на номер, чтобы позвонить.</li>
+      </ul>
+      <p><b>Изменить или убрать магазин:</b> в карточке нажмите <span class="k">Изменить</span>.
+        Снимите галочку «Активный», чтобы перенести магазин в архив (он не будет мешать в списке при вводе, но история сохранится).
+        Кнопка «Удалить» работает только для магазинов без записей.</p>
+    </div>
+    <div class="shots"><div><div class="phone"><img src="img/11-shop.png"></div><div class="cap">Карточка магазина</div></div></div>
+  </div>
+  <div class="row" style="margin-top:5mm;justify-content:center">
+    <div><div class="phone"><img src="img/10-shops.png"></div><div class="cap">Список магазинов</div></div>
+    <div><div class="phone"><img src="img/12-shop-new.png"></div><div class="cap">Новый магазин</div></div>
+  </div>
+</section>
+
+<section class="br">
+  <div class="sh"><div class="num">8</div><h2>Главная страница: итоги</h2></div>
+  <div class="row">
+    <div class="txt">
+      <p>Вверху выберите период: <b>Сегодня, 7 дней, Месяц, Год</b> или <b>Всё время</b> (кнопки можно листать пальцем).</p>
+      <ul>
+        <li><span class="o">Отгружено</span> — на какую сумму отвезли товара за период.</li>
+        <li><span class="bl">Возвраты</span> — сумма возвратов.</li>
+        <li><span class="g">Получено денег</span> — сколько оплатили магазины.</li>
+        <li><b>Продано порций</b> — количество порций с учётом возвратов.</li>
+        <li><b>Общий долг магазинов</b> — сколько всего вам должны на сегодня (не зависит от периода).</li>
+      </ul>
+      <p>Ниже — <b>график по дням</b> (оранжевые столбики — продажи, зелёные — оплаты; нажмите на столбик, чтобы увидеть сумму), продажи <b>по товарам</b>, итоги <b>по магазинам</b> и список <b>должников</b>.</p>
+      <div class="tip"><b>Крупные суммы сокращены</b>«51,6 млн» означает 51 600 000 сум. Точная сумма написана мелко под крупной цифрой.</div>
+    </div>
+    <div class="shots">
+      <div><div class="phone"><img src="img/02-home.png"></div><div class="cap">Итоги за месяц</div></div>
+    </div>
+  </div>
+  <div class="row" style="margin-top:5mm;justify-content:center">
+    <div><div class="phone"><img src="img/03-home-2.png"></div><div class="cap">График и продажи по товарам</div></div>
+  </div>
+</section>
+
+<section class="br">
+  <div class="sh"><div class="num">9</div><h2>Отчёт по магазинам и товарам</h2></div>
+  <div class="row">
+    <div class="txt">
+      <p>Откройте <b>Ещё → Отчёт</b>. Отчёт показывает, <b>сколько порций каждого товара</b> ушло в каждый магазин за выбранный период (возвраты уже вычтены), на какую сумму и сколько магазин оплатил.</p>
+      <ol class="steps">
+        <li>Выберите период кнопками или нажмите <span class="k">Период</span> и укажите даты «с» и «по».</li>
+        <li>На телефоне каждый магазин показан отдельной карточкой, на компьютере — общей таблицей.</li>
+        <li>Нажмите на магазин, чтобы открыть его карточку.</li>
+      </ol>
+      <div class="tip"><b>Выгрузка в Excel</b>Кнопка <span class="k">Скачать CSV</span> сохраняет отчёт в файл, который открывается в Excel. Удобнее делать это на компьютере. В журнале тоже есть такая кнопка — она выгружает все записи с учётом фильтров.</div>
+    </div>
+    <div class="shots"><div><div class="phone"><img src="img/13-report.png"></div><div class="cap">Отчёт на телефоне</div></div></div>
+  </div>
+</section>
+
+<section>
+  <div class="sh"><div class="num">10</div><h2>Товары и цены</h2></div>
+  <div class="row">
+    <div class="txt">
+      <p>Откройте <b>Ещё → Товары и цены</b>. Здесь список товаров и цена за 1 порцию.</p>
+      <ul>
+        <li><b>Изменить цену:</b> нажмите на товар, введите новую цену, «Сохранить».</li>
+        <li><b>Новый товар:</b> кнопка <span class="k">+ Товар</span>.</li>
+        <li><b>Убрать товар:</b> снимите галочку «Активен» — товар пропадёт из формы ввода, но останется в старых записях.</li>
+      </ul>
+      <div class="tip"><b>Старые записи не меняются</b>Новая цена действует только для новых записей. Всё, что записано раньше, остаётся по старой цене — отчёты за прошлые дни не «поплывут».</div>
+    </div>
+    <div class="shots"><div><div class="phone"><img src="img/15-prod-edit.png"></div><div class="cap">Изменение цены</div></div></div>
+  </div>
+</section>
+
+<section class="br faq">
+  <div class="sh"><div class="num">11</div><h2>Частые вопросы</h2></div>
+
+  <h3>Видят ли другие сотрудники мои записи?</h3>
+  <p>Да. Все работают в одной общей базе: все видят все магазины, записи и долги. У каждой записи подписано имя того, кто её внёс, и время.</p>
+
+  <h3>Ошибся в количестве или выбрал не тот магазин. Что делать?</h3>
+  <p>Откройте <b>Журнал</b>, нажмите на запись → <span class="k">Изменить</span>, исправьте и сохраните. Долг и все итоги пересчитаются автоматически.</p>
+
+  <h3>Забыл записать отгрузку вчера. Можно записать сегодня?</h3>
+  <p>Да. В форме новой записи нажмите <span class="k">Вчера</span> или выберите нужную дату в календаре. Запись попадёт в правильный день.</p>
+
+  <h3>Магазин заплатил часть долга. Как записать?</h3>
+  <p>Сделайте запись <b>Оплата</b> на ту сумму, которую дали. Остаток долга будет виден в карточке магазина.</p>
+
+  <h3>Можно ли работать вдвоём одновременно?</h3>
+  <p>Да. Несколько человек могут вносить записи одновременно с разных телефонов. Чтобы увидеть чужие новые записи, обновите страницу или перейдите в другой раздел.</p>
+
+  <h3>Работает ли сайт без интернета?</h3>
+  <p>Нет, нужен интернет (подойдёт и мобильный). Все данные хранятся в облаке, поэтому ничего не пропадёт, если потерять или сменить телефон.</p>
+
+  <h3>Сайт просит снова ввести PIN-код</h3>
+  <p>Так бывает, если очистили историю браузера или открыли сайт в другом браузере. Просто войдите заново — данные не пострадают.</p>
+
+  <h3>Как выйти из аккаунта?</h3>
+  <p>На телефоне: <b>Ещё → Выйти</b>. На компьютере: значок выхода внизу левого меню рядом с вашим именем.</p>
+
+  <div class="tip" style="margin-top:7mm"><b>Короткая памятка</b>
+    Привёз товар → <span class="o">Отгрузка</span>. &nbsp; Забрал товар обратно → <span class="bl">Возврат</span>. &nbsp; Получил деньги → <span class="g">Оплата</span>.<br>
+    Долг считается сам: отгружено − возвраты − оплачено.</div>
+</section>
+
+</body>
+</html>
