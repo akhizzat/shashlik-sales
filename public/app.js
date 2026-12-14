@@ -5,6 +5,11 @@
   // ---------- utils ----------
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  // страница устарела (пользователь уже ушёл) — прекращаем её отрисовку молча
+  class Stale extends Error {}
+  const alive = (v) => { if (!v.isConnected) throw new Stale('stale'); };
+  const OVERLAYS = new Set(); // открытые окна и просмотр фото — закрываются при смене страницы
+  const closeOverlays = () => [...OVERLAYS].forEach((c) => c());
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmt = (n, d = 0) => Number(n || 0).toLocaleString('ru-RU', { maximumFractionDigits: d, minimumFractionDigits: 0 }).replace(/ /g, ' ');
   const money = (n) => fmt(Math.round(n)) + ' сум';
@@ -114,7 +119,8 @@
     bg.innerHTML = `<div class="modal" style="${wide ? 'max-width:680px' : ''}"><div class="modal-head"><h3>${title}</h3><button class="icon-btn" data-close>${I.x}</button></div>
       <div class="modal-body">${body}</div>${foot ? `<div class="modal-foot">${foot}</div>` : ''}</div>`;
     root.appendChild(bg);
-    const close = () => { bg.remove(); document.removeEventListener('keydown', onKey); };
+    const close = () => { bg.remove(); document.removeEventListener('keydown', onKey); OVERLAYS.delete(close); };
+    OVERLAYS.add(close);
     const onKey = (e) => { if (e.key === 'Escape') close(); };
     document.addEventListener('keydown', onKey);
     bg.addEventListener('mousedown', (e) => { if (e.target === bg) close(); });
@@ -200,7 +206,7 @@
   }
   function logout() {
     S.token = null; localStorage.removeItem('ss_token');
-    loginView();
+    closeOverlays(); loginView();
   }
 
   function plural(n, one, few, many) {
@@ -224,7 +230,7 @@
   async function dashboardView() {
     const v = shell('home'); loading(v);
     const r = periodRange(S.period);
-    const [st] = await Promise.all([api(`/stats?from=${r.from}&to=${r.to}`), loadShops()]);
+    const [st] = await Promise.all([api(`/stats?from=${r.from}&to=${r.to}`), loadShops()]); alive(v);
     const t = st.totals;
     const net = t.delivered - t.returned;
     const debtors = S.shops.filter((s) => Math.round(s.balance) !== 0).sort((a, b) => b.balance - a.balance).slice(0, 8);
@@ -262,7 +268,7 @@
           </tbody></table></div>` : '<div class="empty"><div class="ico">✅</div>Долгов нет</div>'}
         </div>
       </div>`;
-    $$('#per button').forEach((b) => (b.onclick = () => { S.period = b.dataset.p; localStorage.setItem('ss_period', S.period); dashboardView(); }));
+    $$('#per button').forEach((b) => (b.onclick = () => { S.period = b.dataset.p; localStorage.setItem('ss_period', S.period); route(); }));
     $$('[data-shop]', v).forEach((tr) => (tr.onclick = () => (location.hash = '#/shop/' + tr.dataset.shop)));
     drawChart($('#chart'), st.daily, r);
   }
@@ -315,10 +321,10 @@
   // ---------- new / edit operation ----------
   async function opView(params) {
     const v = shell('new'); loading(v);
-    await Promise.all([loadProducts(), loadShops()]);
+    await Promise.all([loadProducts(), loadShops()]); alive(v);
     let op = null;
     if (params.edit) {
-      op = await api('/operations/' + Number(params.edit));
+      op = await api('/operations/' + Number(params.edit)); alive(v);
     }
     const st = {
       type: op ? op.type : (params.type || localStorage.getItem('ss_lasttype') || 'delivery'),
@@ -357,7 +363,9 @@
           </div></div>
           <div id="goods"></div>
           <div id="payment"></div>
-          <div class="card card-pad"><label class="field"><span>Комментарий</span><textarea class="input" id="note" placeholder="Необязательно">${esc(st.note)}</textarea></label></div>
+          <div class="card card-pad"><label class="field"><span>Комментарий</span><textarea class="input" id="note" placeholder="Необязательно">${esc(st.note)}</textarea></label>
+            <div class="field" style="margin-top:14px"><span>Фото накладной</span><div class="ph-grid" id="opph"></div>
+              <div class="muted" style="font-size:12.5px">Сфотографируйте накладную или чек — фото сохранится вместе с этой записью</div></div></div>
           <div class="hide-d" style="display:flex;gap:10px">${op ? `<button class="btn btn-danger btn-lg" id="delM">${I.trash}</button>` : ''}</div>
         </div>
         <div class="card summary">
@@ -476,16 +484,23 @@
           .concat(st.extra.map((x) => ({ product_id: x.product_id, product_name: x.product_name, qty: x.qty, price: x.price })));
         if (!body.items.length) { toast('Укажите количество хотя бы одного товара', 'err'); return; }
       }
+      if (opPh.busy) { toast('Подождите, фото ещё обрабатываются', 'err'); return; }
       $$('#save,#mSave').forEach((b) => (b.disabled = true));
       try {
-        if (op) await api('/operations/' + op.id, { method: 'PUT', body });
-        else await api('/operations', { method: 'POST', body });
+        const r = op ? await api('/operations/' + op.id, { method: 'PUT', body }) : await api('/operations', { method: 'POST', body });
+        const oid = op ? op.id : r.id;
+        if (opPh.changed) {
+          const failed = await opPh.commit(`/operations/${oid}/photos`, '/op-photos/', (k, n) => $$('#save,#mSave').forEach((b) => (b.textContent = `Фото ${k} из ${n}…`)));
+          if (failed) toast('Запись сохранена, но часть фото не загрузилась', 'err');
+        }
         localStorage.setItem('ss_lasttype', st.type);
         toast(op ? 'Изменения сохранены' : `${TYPES[st.type].name} сохранена: ${money(total())}`);
         if (op) goBack();
         else location.hash = '#/journal';
       } catch (e) { toast(e.message, 'err'); $$('#save,#mSave').forEach((b) => (b.disabled = false)); }
     };
+    const opPh = photoEditor($('#opph'), { max: 20, emptyText: 'Фото накладной',
+      load: op && op.photo_count ? () => api(`/operations/${op.id}/photos`).then((r) => r.map((p) => ({ ...p, fullUrl: '/op-photos/' + p.id }))) : null });
     $('#save').onclick = save; $('#mSave').onclick = save;
     const del = async () => {
       if (!(await confirmBox(`Удалить запись «${TYPES[op.type].name}» на ${money(op.amount)}?`))) return;
@@ -508,10 +523,17 @@
           </tbody><tfoot><tr><td>Итого</td><td class="r">${fmt(items.reduce((s, i) => s + +i.qty, 0), 2)}</td><td></td><td class="r">${fmt(o.amount)}</td></tr></tfoot></table></div>` : ''}
         ${o.method ? `<div><span class="muted">Способ:</span> <b>${esc(o.method)}</b></div>` : ''}
         ${o.note ? `<div><span class="muted">Комментарий:</span> ${esc(o.note)}</div>` : ''}
+        ${o.photo_count ? `<div><div class="muted" style="font-size:13px;font-weight:700;margin-bottom:6px">Фото накладной</div><div class="ph-grid ro" id="mph">${'<div class="ph-tile ph-wait">Загрузка…</div>'.repeat(Math.min(o.photo_count, 4))}</div></div>` : ''}
         <div class="muted" style="font-size:13px">Записал(а): ${esc(o.created_by || '—')} · ${esc(tsLocal(o.created_at))}</div>
       </div>`,
       foot: `<button class="btn btn-danger" id="mdel">${I.trash} Удалить</button><span class="spacer"></span><a class="btn btn-dark" href="#/new?edit=${o.id}" data-close>${I.edit} Изменить</a>`,
       onMount: (el, close) => {
+        if (o.photo_count) api(`/operations/${o.id}/photos`).then((r) => {
+          const list = r.map((p) => ({ ...p, fullUrl: '/op-photos/' + p.id }));
+          const box = $('#mph', el); if (!box) return;
+          box.innerHTML = list.map((p, i) => `<div class="ph-tile" data-i="${i}"><img src="${p.thumb}" alt="Фото накладной"></div>`).join('');
+          $$('[data-i]', box).forEach((t) => (t.onclick = () => lightbox(list, +t.dataset.i)));
+        }).catch((e) => toast(e.message, 'err'));
         $('#mdel', el).onclick = async () => {
           close();
           if (!(await confirmBox(`Удалить запись «${TYPES[o.type].name}» на ${money(o.amount)} (${esc(o.shop_name)})?`))) return;
@@ -534,7 +556,7 @@
           <div class="op-ic ${o.type}">${typeIcon(o.type)}</div>
           <div class="op-body"><div class="t">${showShop ? esc(o.shop_name) : TYPES[o.type].name}${showShop ? `<span class="badge ${TYPES[o.type].badge}">${TYPES[o.type].name}</span>` : ''}</div>
             <div class="d">${o.type === 'payment' ? esc(o.method || '') : o.items.map((i) => `${esc(i.product_name)} × ${fmt(i.qty, 2)}`).join(', ')}${o.note ? ' · ' + esc(o.note) : ''}</div>
-            ${o.type === 'payment' || !o.items.length ? '' : `<div class="op-qty ${o.type}">${o.type === 'return' ? 'Возвращено' : 'Всего'}: <b>${fmt(o.items.reduce((a, i) => a + +i.qty, 0), 2)} шт</b></div>`}</div>
+            ${o.type === 'payment' || !o.items.length ? '' : `<div class="op-qty ${o.type}">${o.type === 'return' ? 'Возвращено' : 'Всего'}: <b>${fmt(o.items.reduce((a, i) => a + +i.qty, 0), 2)} шт</b></div>`}${o.photo_count ? ` <span class="op-ph">${I.camera}${o.photo_count}</span>` : ''}</div>
           <div class="op-amt ${o.type}">${o.type === 'delivery' ? '' : o.type === 'return' ? '−' : '+'}${money(o.amount)}<small>${esc(o.created_by || '')}</small></div>
         </div>`).join('')}</div></div>`;
     }).join('');
@@ -543,9 +565,10 @@
 
   // ---------- journal ----------
   const J = { shop_id: '', type: '', from: '', to: '', q: '' };
+  let jSeq = 0;
   async function journalView() {
     const v = shell('journal');
-    await loadShops();
+    await loadShops(); alive(v);
     v.innerHTML = `
       <div class="page-head"><div><h1>Журнал</h1><div class="sub">Все отгрузки, возвраты и оплаты</div></div>
         <div class="row"><button class="btn hide-m" id="csv">${I.dl} CSV</button><a href="#/new" class="btn btn-primary">${I.plus} Добавить</a></div></div>
@@ -561,7 +584,10 @@
     let timer, last;
     const load = async () => {
       const qs = new URLSearchParams(Object.entries(J).filter(([, x]) => x)).toString();
-      const r = await api('/operations?limit=500&' + qs); last = r;
+      const my = ++jSeq;
+      const r = await api('/operations?limit=500&' + qs);
+      if (my !== jSeq || !v.isConnected) return; // пришёл устаревший ответ или страница уже другая
+      last = r;
       const t = r.totals;
       $('#tot').innerHTML = `<div class="tot-qty"><span>Продано всего</span><b>${fmt(t.qty, 1)} шт</b></div><div>Записей<b>${fmt(t.cnt)}</b></div><div>Отгружено<b style="color:var(--accent)">${money(t.delivered)}</b></div><div>Возвраты<b style="color:var(--blue)">${money(t.returned)}</b></div><div>Оплачено<b style="color:var(--green)">${money(t.paid)}</b></div>`;
       if (!r.operations.length) { $('#ops').innerHTML = `<div class="card empty"><div class="ico">📝</div><b>Записей нет</b>Добавьте первую отгрузку или измените фильтры<br><br><a href="#/new" class="btn btn-primary">${I.plus} Новая запись</a></div>`; return; }
@@ -571,32 +597,51 @@
     };
     const set = (k) => (e) => { J[k] = e.target.value; clearTimeout(timer); timer = setTimeout(load, k === 'q' ? 300 : 0); };
     $('#fq').oninput = set('q'); $('#fs').onchange = set('shop_id'); $('#ft').onchange = set('type'); $('#ff').onchange = set('from'); $('#fto').onchange = set('to');
-    $('#csv').onclick = () => {
+    $('#csv').onclick = async () => {
       if (!last) return;
+      let all = last;
+      if (last.operations.length >= 500) { // на экране только 500 — для файла берём всё по фильтрам
+        try { all = await api('/operations?limit=2000&' + new URLSearchParams(Object.entries(J).filter(([, x]) => x)).toString()); } catch (e) { toast(e.message, 'err'); return; }
+      }
       const rows = [['ID', 'Дата', 'Тип', 'Магазин', 'Товар', 'Кол-во', 'Цена', 'Сумма', 'Способ', 'Комментарий', 'Автор']];
-      last.operations.forEach((o) => {
+      all.operations.forEach((o) => {
         if (o.items.length) o.items.forEach((i) => rows.push([o.id, o.op_date.slice(0, 10), TYPES[o.type].name, o.shop_name, i.product_name, i.qty, i.price, i.qty * i.price, '', o.note || '', o.created_by || '']));
         else rows.push([o.id, o.op_date.slice(0, 10), TYPES[o.type].name, o.shop_name, '', '', '', o.amount, o.method || '', o.note || '', o.created_by || '']);
       });
       downloadCsv('журнал.csv', rows);
     };
-    load().catch((e) => toast(e.message, 'err'));
+    load().catch((e) => { if (v.isConnected) toast(e.message, 'err'); });
   }
 
   function downloadCsv(name, rows) {
-    const csv = '﻿' + rows.map((r) => r.map((c) => { const s = String(c ?? ''); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(';')).join('\r\n');
+    const cell = (c) => {
+      if (typeof c === 'number') return String(c).replace('.', ',');           // Excel с русской локалью ждёт запятую
+      const t = String(c ?? '');
+      return /^[=+\-@\t\r]/.test(t) ? "'" + t : t;                          // защита от формул в Excel
+    };
+    const csv = '﻿' + rows.map((r) => r.map((c) => { const s = cell(c); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(';')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
   // ---------- фото ----------
+  const PHOTO_ACCEPT = 'image/*,.jpg,.jpeg,.jfif,.png,.webp,.gif,.bmp,.avif,.heic,.heif,.tif,.tiff,.ico';
+  const extOf = (f) => ((f.name || '').match(/\.([a-z0-9]+)$/i) || [, ''])[1].toLowerCase();
+  const looksLikeImage = (f) => /^image\//.test(f.type) || /^(jpe?g|jfif|png|webp|gif|bmp|avif|heic|heif|tiff?|ico)$/.test(extOf(f));
   async function loadBitmap(file) {
-    try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { /* старый браузер или HEIC */ }
+    try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { /* пробуем через <img> */ }
+    try { return await createImageBitmap(file); } catch { /* дальше */ }
     return new Promise((res, rej) => {
       const img = new Image(); const u = URL.createObjectURL(file);
       img.onload = () => { URL.revokeObjectURL(u); res(img); };
-      img.onerror = () => { URL.revokeObjectURL(u); rej(new Error(/hei[cf]/i.test(file.type + file.name) ? 'Формат HEIC этот браузер не открывает — выберите JPG или откройте сайт с телефона' : 'Не удалось открыть фото «' + file.name + '»')); };
+      img.onerror = () => {
+        URL.revokeObjectURL(u);
+        const ext = extOf(file);
+        rej(new Error(/^hei[cf]$/.test(ext) || /hei[cf]/i.test(file.type)
+          ? `«${file.name}»: формат HEIC (iPhone) этот браузер не открывает. Загрузите это фото с телефона или сохраните как JPG`
+          : `«${file.name}»: ${ext ? 'формат .' + ext + ' не поддерживается' : 'не удалось открыть'} — сохраните фото как JPG или PNG`));
+      };
       img.src = u;
     });
   }
@@ -611,12 +656,19 @@
     g.imageSmoothingQuality = 'high'; g.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
     return c.toDataURL('image/jpeg', quality);
   }
-  async function preparePhoto(file) {
-    if (file.size > 40e6) throw new Error('Файл слишком большой');
+  async function preparePhoto(file, withIcon = true) {
+    if (!looksLikeImage(file)) throw new Error(`«${file.name}» — это не фотография`);
+    if (file.size > 80e6) throw new Error(`«${file.name}»: файл больше 80 МБ`);
     const bm = await loadBitmap(file);
+    if (!bm.width || !bm.height) throw new Error(`«${file.name}»: пустое изображение`);
     let full = toJpeg(bm, 1600, 0.82);
     if (full.length > 3.3e6) full = toJpeg(bm, 1200, 0.72);
-    const ph = { icon: toJpeg(bm, 160, 0.75, true), thumb: toJpeg(bm, 640, 0.78), full };
+    if (full.length > 3.3e6) full = toJpeg(bm, 1000, 0.6);
+    let thumb = toJpeg(bm, 640, 0.78);
+    if (thumb.length > 230e3) thumb = toJpeg(bm, 520, 0.6);
+    if (full.length > 3.5e6 || thumb.length > 245e3) throw new Error(`«${file.name}»: не удалось уменьшить фото`);
+    const ph = { thumb, full };
+    if (withIcon) ph.icon = toJpeg(bm, 160, 0.75, true);
     if (bm.close) bm.close();
     return ph;
   }
@@ -636,13 +688,14 @@
       img.src = it.full || it.thumb;
       if (items.length > 1) $('.lb-count', el).textContent = `${i + 1} / ${items.length}`;
       if (!it.full && it.id) {
-        try { const r = await api('/photos/' + it.id); it.full = r.full; if (items[i] === it && el.isConnected) img.src = r.full; } catch { /* остаётся превью */ }
+        try { const r = await api(it.fullUrl || '/photos/' + it.id); it.full = r.full; if (items[i] === it && el.isConnected) img.src = r.full; } catch { /* остаётся превью */ }
       }
     };
     const go = (d) => { i = (i + d + items.length) % items.length; show(); };
-    const close = () => { el.remove(); document.body.style.overflow = prevOverflow; document.removeEventListener('keydown', onKey); };
-    const onKey = (e) => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft' && items.length > 1) go(-1); else if (e.key === 'ArrowRight' && items.length > 1) go(1); };
-    document.addEventListener('keydown', onKey);
+    const close = () => { el.remove(); document.body.style.overflow = prevOverflow; window.removeEventListener('keydown', onKey, true); OVERLAYS.delete(close); };
+    OVERLAYS.add(close);
+    const onKey = (e) => { if (['Escape', 'ArrowLeft', 'ArrowRight'].includes(e.key)) e.stopPropagation(); if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft' && items.length > 1) go(-1); else if (e.key === 'ArrowRight' && items.length > 1) go(1); };
+    window.addEventListener('keydown', onKey, true); // перехватываем раньше окна под фото
     el.addEventListener('click', (e) => {
       const nav = e.target.closest('.lb-nav');
       if (nav) { go(nav.classList.contains('next') ? 1 : -1); return; }
@@ -659,6 +712,47 @@
     show();
     return close;
   }
+  // редактор набора фото: показывает, добавляет (кнопка или перетаскивание), убирает; сохраняет через commit()
+  function photoEditor(box, { load, max = 30, withIcon = false, emptyText = 'Добавить фото' } = {}) {
+    const ph = { list: [], removed: [], busy: 0, loading: !!load };
+    const add = async (files) => {
+      for (const f of files) {
+        if (ph.list.length + ph.busy >= max) { toast(`Не больше ${max} фото`, 'err'); break; }
+        ph.busy++; render();
+        try { const p = await preparePhoto(f, withIcon); ph.list.push({ pending: p, thumb: p.thumb, full: p.full }); } catch (err) { toast(err.message, 'err'); }
+        ph.busy--; render();
+      }
+    };
+    const render = () => {
+      if (!box.isConnected && ph.list.length) return;
+      box.innerHTML = ph.list.map((p, i) => `<div class="ph-tile" data-i="${i}"><img src="${p.thumb}" alt=""><button type="button" class="ph-del" data-del="${i}" aria-label="Убрать фото">${I.x}</button></div>`).join('')
+        + (ph.loading ? '<div class="ph-tile ph-wait">Загрузка…</div>' : '')
+        + Array.from({ length: ph.busy }, () => '<div class="ph-tile ph-wait">Обработка…</div>').join('')
+        + `<button type="button" class="ph-add">${I.camera}<span>${ph.list.length ? 'Ещё фото' : emptyText}</span></button>`;
+      $$('[data-i]', box).forEach((t) => (t.onclick = (e) => { if (!e.target.closest('.ph-del')) lightbox(ph.list, +t.dataset.i); }));
+      $$('[data-del]', box).forEach((b) => (b.onclick = () => { const [p] = ph.list.splice(+b.dataset.del, 1); if (p.id) ph.removed.push(p.id); render(); }));
+      $('.ph-add', box).onclick = async () => add(await pickFiles(true));
+    };
+    box.addEventListener('dragover', (e) => { e.preventDefault(); box.classList.add('drop'); });
+    box.addEventListener('dragleave', () => box.classList.remove('drop'));
+    box.addEventListener('drop', (e) => { e.preventDefault(); box.classList.remove('drop'); add([...(e.dataTransfer?.files || [])]); });
+    render();
+    if (load) load().then((r) => { ph.list = r.concat(ph.list); }).catch((err) => toast(err.message, 'err')).finally(() => { ph.loading = false; render(); });
+    return {
+      get busy() { return ph.busy > 0; },
+      get changed() { return ph.removed.length > 0 || ph.list.some((p) => p.pending); },
+      async commit(uploadPath, deletePath, onProgress) {
+        let failed = 0;
+        const news = ph.list.filter((p) => p.pending);
+        for (let k = 0; k < news.length; k++) {
+          onProgress && onProgress(k + 1, news.length);
+          try { await api(uploadPath, { method: 'POST', body: news[k].pending }); } catch (err) { failed++; toast(err.message, 'err'); }
+        }
+        for (const pid of ph.removed) { try { await api(deletePath + pid, { method: 'DELETE' }); } catch { failed++; } }
+        return failed;
+      },
+    };
+  }
   function shopAva(s, big) {
     const st = big ? 'width:54px;height:54px;font-size:20px;border-radius:16px;' : '';
     return `<div class="shop-ava${s.photo ? ' has-photo' : ''}" style="${st}background:${shopColor(s.id)}">${s.photo ? `<img src="${s.photo}" alt="">` : esc(initials(s.name))}</div>`;
@@ -666,7 +760,7 @@
   function pickFiles(multiple = true) {
     return new Promise((resolve) => {
       const inp = document.createElement('input');
-      inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = multiple;
+      inp.type = 'file'; inp.accept = PHOTO_ACCEPT; inp.multiple = multiple;
       inp.style.display = 'none'; document.body.appendChild(inp);
       inp.onchange = () => { resolve([...inp.files]); inp.remove(); };
       inp.click();
@@ -689,27 +783,7 @@
       </form>`,
       foot: `${shop ? `<button class="btn btn-danger" id="sfd">${I.trash} Удалить</button><span class="spacer"></span>` : ''}<button class="btn" data-close>Отмена</button><button class="btn btn-primary" id="sfs">Сохранить</button>`,
       onMount: (el, close) => {
-        const ph = { list: [], removed: [], busy: 0, loading: !!shop };
-        const phg = $('#phg', el);
-        const renderPh = () => {
-          phg.innerHTML = ph.list.map((p, i) => `<div class="ph-tile" data-i="${i}"><img src="${p.thumb}" alt=""><button type="button" class="ph-del" data-del="${i}" aria-label="Убрать фото">${I.x}</button></div>`).join('')
-            + (ph.loading ? '<div class="ph-tile ph-wait">Загрузка…</div>' : '')
-            + Array.from({ length: ph.busy }, () => '<div class="ph-tile ph-wait">Обработка…</div>').join('')
-            + `<button type="button" class="ph-add" id="phadd">${I.camera}<span>${ph.list.length ? 'Ещё фото' : 'Добавить фото'}</span></button>`;
-          $$('[data-i]', phg).forEach((t) => (t.onclick = (e) => { if (!e.target.closest('.ph-del')) lightbox(ph.list, +t.dataset.i); }));
-          $$('[data-del]', phg).forEach((b) => (b.onclick = () => { const [p] = ph.list.splice(+b.dataset.del, 1); if (p.id) ph.removed.push(p.id); renderPh(); }));
-          $('#phadd', phg).onclick = async () => {
-            const files = await pickFiles(true);
-            for (const f of files) {
-              if (ph.list.length + ph.busy >= 30) { toast('Не больше 30 фото у одного магазина', 'err'); break; }
-              ph.busy++; renderPh();
-              try { const p = await preparePhoto(f); ph.list.push({ pending: p, thumb: p.thumb, full: p.full }); } catch (err) { toast(err.message, 'err'); }
-              ph.busy--; renderPh();
-            }
-          };
-        };
-        renderPh();
-        if (shop) api(`/shops/${shop.id}/photos`).then((r) => { ph.list = r.concat(ph.list); }).catch((err) => toast(err.message, 'err')).finally(() => { ph.loading = false; renderPh(); });
+        const ph = photoEditor($('#phg', el), { withIcon: true, emptyText: 'Добавить фото', load: shop ? () => api(`/shops/${shop.id}/photos`) : null });
         if (shop) $('#sfd', el).onclick = async () => {
           close();
           if (!(await confirmBox(`Удалить магазин «${esc(shop.name)}»?`))) return;
@@ -725,13 +799,7 @@
           try {
             const r = shop ? await api('/shops/' + shop.id, { method: 'PUT', body: fd }) : await api('/shops', { method: 'POST', body: fd });
             const sid = shop ? shop.id : r.id;
-            const news = ph.list.filter((p) => p.pending);
-            let failed = 0;
-            for (let k = 0; k < news.length; k++) {
-              btn.textContent = `Фото ${k + 1} из ${news.length}…`;
-              try { await api(`/shops/${sid}/photos`, { method: 'POST', body: news[k].pending }); } catch (err) { failed++; toast(err.message, 'err'); }
-            }
-            for (const pid of ph.removed) { try { await api('/photos/' + pid, { method: 'DELETE' }); } catch { failed++; } }
+            const failed = await ph.commit(`/shops/${sid}/photos`, '/photos/', (k, n) => (btn.textContent = `Фото ${k} из ${n}…`));
             close();
             toast(failed ? 'Магазин сохранён, но часть фото не загрузилась' : shop ? 'Магазин сохранён' : 'Магазин добавлен', failed ? 'err' : 'ok');
             onSaved && onSaved(sid);
@@ -744,7 +812,7 @@
 
   async function shopsView() {
     const v = shell('shops'); loading(v);
-    await loadShops();
+    await loadShops(); alive(v);
     let q = '', sort = 'debt';
     v.innerHTML = `
       <div class="page-head"><div><h1>Магазины</h1><div class="sub" id="ssub"></div></div>
@@ -782,6 +850,7 @@
     const v = shell('shops'); loading(v);
     const load = async () => {
       const [s, ops, photos] = await Promise.all([api('/shops/' + id), api('/operations?limit=1000&shop_id=' + id), api(`/shops/${id}/photos`)]);
+      if (!v.isConnected) return;
       const maxP = Math.max(1, ...s.products.map((p) => p.sum));
       v.innerHTML = `
         <a class="back" href="#/shops">${I.back}Все магазины</a>
@@ -868,10 +937,11 @@
           if (!(fd.price > 0)) { toast('Укажите цену', 'err'); pr.focus(); return; }
           if (!p && S.products.some((x) => x.name.toLowerCase() === fd.name.toLowerCase())) { toast('Такой товар уже есть', 'err'); return; }
           if (p) fd.active = !!fd.active;
+          const btn = $('#pfs', el); if (btn.disabled) return; btn.disabled = true;
           try {
             const r = p ? await api('/products/' + p.id, { method: 'PUT', body: fd }) : await api('/products', { method: 'POST', body: fd });
-            close(); toast(p ? 'Сохранено' : `Товар «${fd.name}» добавлен`); await loadProducts(); onDone && onDone(p ? p.id : r.id);
-          } catch (err) { toast(err.message, 'err'); }
+            toast(p ? 'Сохранено' : `Товар «${fd.name}» добавлен`); await loadProducts(); onDone && onDone(p ? p.id : r.id);
+          } catch (err) { toast(err.message, 'err'); btn.disabled = false; }
         };
         $('#pf', el).onsubmit = submit; $('#pfs', el).onclick = submit;
       },
@@ -880,7 +950,7 @@
 
   async function productsView() {
     const v = shell('products'); loading(v);
-    await loadProducts();
+    await loadProducts(); alive(v);
     const render = () => {
       v.innerHTML = `
         <div class="page-head"><div><h1>Товары и цены</h1><div class="sub">Цена за 1 порцию (поча). Новая цена применяется к новым записям — старые не меняются.</div></div>
@@ -908,15 +978,15 @@
         <div class="row ${R.period === 'custom' ? '' : 'hidden'}" id="rcustom"><input type="date" class="input" id="rf" value="${rng.from}" style="width:auto"><span class="muted">—</span><input type="date" class="input" id="rt" value="${rng.to}" style="width:auto"></div>
       </div>
       <div id="rbody"><div class="skeleton" style="height:300px"></div></div>`;
-    $$('#rper button').forEach((b) => (b.onclick = () => { R.period = b.dataset.p; if (b.dataset.p === 'custom' && !R.from) { R.from = rng.from || addDays(today(), -30); R.to = rng.to || today(); } reportView(); }));
-    const onDate = () => { R.from = $('#rf').value; R.to = $('#rt').value; reportView(); };
+    $$('#rper button').forEach((b) => (b.onclick = () => { R.period = b.dataset.p; if (b.dataset.p === 'custom' && !R.from) { R.from = rng.from || addDays(today(), -30); R.to = rng.to || today(); } route(); }));
+    const onDate = () => { R.from = $('#rf').value; R.to = $('#rt').value; route(); };
     $('#rf').onchange = onDate; $('#rt').onchange = onDate;
-    const [data] = await Promise.all([api(`/report?from=${rng.from || ''}&to=${rng.to || ''}`), loadProducts()]);
+    const [data] = await Promise.all([api(`/report?from=${rng.from || ''}&to=${rng.to || ''}`), loadProducts()]); alive(v);
     const order = (n) => { const i = S.products.findIndex((p) => p.name === n); return i < 0 ? 999 : i; };
     const prodNames = [...new Set(data.rows.map((r) => r.product_name))].sort((a, b) => order(a) - order(b));
     const shops = {};
     data.rows.forEach((r) => { (shops[r.shop_id] ||= { name: r.shop_name, cells: {}, qty: 0, sum: 0, paid: 0 }); shops[r.shop_id].cells[r.product_name] = r; shops[r.shop_id].qty += +r.qty; shops[r.shop_id].sum += +r.sum; });
-    data.payments.forEach((p) => { if (shops[p.shop_id]) shops[p.shop_id].paid = +p.paid; });
+    data.payments.forEach((p) => { (shops[p.shop_id] ||= { name: p.shop_name, cells: {}, qty: 0, sum: 0, paid: 0 }).paid = +p.paid; });
     const list = Object.entries(shops).sort((a, b) => b[1].sum - a[1].sum);
     const colTot = Object.fromEntries(prodNames.map((n) => [n, { qty: 0, sum: 0 }]));
     list.forEach(([, s]) => prodNames.forEach((n) => { if (s.cells[n]) { colTot[n].qty += +s.cells[n].qty; colTot[n].sum += +s.cells[n].sum; } }));
@@ -964,7 +1034,7 @@
     const h = location.hash.slice(1) || '/';
     const [path, qs] = h.split('?');
     const params = Object.fromEntries(new URLSearchParams(qs || ''));
-    $('#modal-root').innerHTML = '';
+    closeOverlays(); $('#modal-root').innerHTML = '';
     $$('.chart-tip').forEach((t) => t.remove());
     window.scrollTo(0, 0);
     try {
@@ -978,7 +1048,7 @@
       else if (path === '/more') moreView();
       else location.hash = '#/';
     } catch (e) {
-      if (rid !== RID) return; // пользователь уже ушёл на другую страницу
+      if (rid !== RID || e instanceof Stale) return; // пользователь уже ушёл на другую страницу
       if (S.token) { toast(e.message, 'err'); const v = $('#view'); if (v) v.innerHTML = `<div class="card empty"><div class="ico">⚠️</div><b>Не удалось загрузить</b>${esc(e.message)}<br><br><button class="btn" onclick="location.reload()">Обновить</button></div>`; }
     }
   }

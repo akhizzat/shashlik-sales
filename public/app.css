@@ -479,3 +479,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .lb-nav.prev { left: 14px; } .lb-nav.next { right: 14px; }
 .lb-count { position: absolute; top: calc(24px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); color: #fff; font-weight: 700; font-size: 14px; background: rgba(255,255,255,.14); padding: 5px 13px; border-radius: 99px; }
 @media (max-width: 600px) { .lb-nav { width: 40px; height: 40px; font-size: 26px; background: rgba(255,255,255,.1); } .lb-nav.prev { left: 6px; } .lb-nav.next { right: 6px; } }
+
+.ph-grid.drop { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 12px; background: #fff7ed; }
+.ph-grid.ro { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); }
+.op-ph { display: inline-flex; align-items: center; gap: 4px; margin-top: 5px; font-size: 12.5px; font-weight: 700; color: var(--muted); background: var(--surface-2); border-radius: 8px; padding: 2px 8px; vertical-align: middle; }
+.op-ph svg { width: 14px; height: 14px; }

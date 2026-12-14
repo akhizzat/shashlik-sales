@@ -34,19 +34,24 @@ const wrap = (fn) => (req, res) => fn(req, res).catch((e) => {
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
 const q = db.query;
 
-const loginAttempts = new Map();
+// неудачные входы храним в базе: лимит не сбрасывается при перезапуске сервера
+const TOKEN_DAYS = 90;
 app.post('/api/login', wrap(async (req, res) => {
   if (!APP_PIN) return res.status(500).json({ error: 'PIN-код не настроен на сервере (переменная APP_PIN)' });
-  const ip = req.ip || 'x';
-  const a = loginAttempts.get(ip) || { n: 0, until: 0 };
-  if (a.until > Date.now()) return res.status(429).json({ error: 'Слишком много попыток. Подождите минуту.' });
+  const ip = String(req.headers['x-real-ip'] || req.ip || 'x').slice(0, 64);
+  const [f] = await q(`SELECT COUNT(*) FILTER (WHERE ip=$1 AND at > now() - interval '1 minute')::int AS ip1,
+      COUNT(*) FILTER (WHERE ip=$1 AND at > now() - interval '15 minutes')::int AS ip15,
+      COUNT(*) FILTER (WHERE at > now() - interval '15 minutes')::int AS all15
+    FROM login_fails WHERE at > now() - interval '15 minutes'`, [ip]);
+  if (f.ip1 >= 5 || f.ip15 >= 15 || f.all15 >= 60) return res.status(429).json({ error: 'Слишком много неверных попыток. Подождите несколько минут.' });
   const { pin, name } = req.body || {};
-  if (String(pin || '') !== APP_PIN) {
-    a.n++; if (a.n >= 5) { a.until = Date.now() + 60000; a.n = 0; }
-    loginAttempts.set(ip, a);
+  const given = Buffer.from(String(pin || '')), want = Buffer.from(APP_PIN);
+  if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
+    await q('INSERT INTO login_fails (ip) VALUES ($1)', [ip]);
+    if (Math.random() < 0.1) await q("DELETE FROM login_fails WHERE at < now() - interval '1 day'");
     return res.status(401).json({ error: 'Неверный PIN-код' });
   }
-  loginAttempts.delete(ip);
+  await q('DELETE FROM login_fails WHERE ip=$1', [ip]);
   const user = String(name || '').trim().slice(0, 60) || 'Без имени';
   res.json({ token: makeToken(user), user });
 }));
@@ -59,12 +64,16 @@ app.get('/api/health', wrap(async (req, res) => {
 app.use('/api', (req, res, next) => {
   const tok = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   const t = readToken(tok);
-  if (!t) return res.status(401).json({ error: 'Требуется вход' });
+  if (!t || !(Date.now() - (t.t || 0) < TOKEN_DAYS * 864e5)) return res.status(401).json({ error: 'Требуется вход' });
   req.user = t.u;
   next();
 });
 
-const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+const isDate = (v) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v || ''))) return false;
+  const d = new Date(v + 'T00:00:00Z');
+  return !isNaN(d) && d.toISOString().slice(0, 10) === v && d.getUTCFullYear() >= 2000 && d.getUTCFullYear() <= 2100;
+};
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : NaN; };
 const intId = (v) => { const n = parseInt(v, 10); if (!(n > 0)) throw bad('Неверный id'); return n; };
 
@@ -153,7 +162,7 @@ app.get('/api/shops/:id/photos', wrap(async (req, res) => {
 app.post('/api/shops/:id/photos', wrap(async (req, res) => {
   const id = intId(req.params.id);
   const { icon, thumb, full } = req.body || {};
-  if (!isImg(icon, 60e3) || !isImg(thumb, 400e3) || !isImg(full, 3.6e6)) throw bad('Неверный файл фотографии');
+  if (!isImg(icon, 60e3) || !isImg(thumb, 250e3) || !isImg(full, 3.6e6)) throw bad('Неверный файл фотографии');
   const [shop] = await q('SELECT id FROM shops WHERE id=$1', [id]);
   if (!shop) throw bad('Магазин не найден');
   const [{ c }] = await q('SELECT COUNT(*)::int c FROM shop_photos WHERE shop_id=$1', [id]);
@@ -169,6 +178,32 @@ app.get('/api/photos/:pid', wrap(async (req, res) => {
 }));
 app.delete('/api/photos/:pid', wrap(async (req, res) => {
   await q('DELETE FROM shop_photos WHERE id=$1', [intId(req.params.pid)]);
+  res.json({ ok: true });
+}));
+
+// ---------- фото накладных (к записям) ----------
+app.get('/api/operations/:id/photos', wrap(async (req, res) => {
+  res.json(await q('SELECT id, thumb, created_by, created_at FROM operation_photos WHERE operation_id=$1 ORDER BY id', [intId(req.params.id)]));
+}));
+app.post('/api/operations/:id/photos', wrap(async (req, res) => {
+  const id = intId(req.params.id);
+  const { thumb, full } = req.body || {};
+  if (!isImg(thumb, 250e3) || !isImg(full, 3.6e6)) throw bad('Неверный файл фотографии');
+  const [op] = await q('SELECT id FROM operations WHERE id=$1', [id]);
+  if (!op) throw bad('Запись не найдена');
+  const [{ c }] = await q('SELECT COUNT(*)::int c FROM operation_photos WHERE operation_id=$1', [id]);
+  if (c >= 20) throw bad('К одной записи можно прикрепить не больше 20 фото');
+  const [r] = await q('INSERT INTO operation_photos (operation_id, thumb, full_img, created_by) VALUES ($1,$2,$3,$4) RETURNING id', [id, thumb, full, req.user]);
+  res.json({ id: r.id });
+}));
+app.get('/api/op-photos/:pid', wrap(async (req, res) => {
+  const [r] = await q('SELECT id, full_img AS full FROM operation_photos WHERE id=$1', [intId(req.params.pid)]);
+  if (!r) return res.status(404).json({ error: 'Фото не найдено' });
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.json(r);
+}));
+app.delete('/api/op-photos/:pid', wrap(async (req, res) => {
+  await q('DELETE FROM operation_photos WHERE id=$1', [intId(req.params.pid)]);
   res.json({ ok: true });
 }));
 
@@ -196,6 +231,9 @@ async function attachItems(ops) {
   const items = await q('SELECT * FROM operation_items WHERE operation_id = ANY($1::int[]) ORDER BY id', [ops.map((o) => o.id)]);
   const by = {}; items.forEach((i) => (by[i.operation_id] ||= []).push(i));
   ops.forEach((o) => (o.items = by[o.id] || []));
+  const pc = await q('SELECT operation_id, COUNT(*)::int c FROM operation_photos WHERE operation_id = ANY($1::int[]) GROUP BY operation_id', [ops.map((o) => o.id)]);
+  const pm = Object.fromEntries(pc.map((r) => [r.operation_id, r.c]));
+  ops.forEach((o) => (o.photo_count = pm[o.id] || 0));
   return ops;
 }
 app.get('/api/operations', wrap(async (req, res) => {
@@ -227,13 +265,16 @@ async function saveOperation(req, id) {
   if (!['delivery', 'return', 'payment'].includes(b.type)) throw bad('Неверный тип операции');
   if (!b.shop_id) throw bad('Выберите магазин');
   if (!isDate(b.op_date)) throw bad('Неверная дата');
+  const [shopRow] = await q('SELECT id FROM shops WHERE id=$1', [intId(b.shop_id)]);
+  if (!shopRow) throw bad('Магазин не найден — обновите страницу');
   let amount = 0; let items = [];
   if (b.type === 'payment') {
     amount = num(b.amount);
     if (!(amount > 0)) throw bad('Укажите сумму оплаты');
   } else {
     items = (b.items || []).filter((i) => num(i.qty) > 0).map((i) => ({
-      product_id: Number(i.product_id) || null, product_name: String(i.product_name || '').trim(), qty: num(i.qty), price: num(i.price),
+      product_id: Number(i.product_id) || null, product_name: String(i.product_name || '').trim().slice(0, 120),
+      qty: Math.round(num(i.qty) * 100) / 100, price: Math.round(num(i.price) * 100) / 100,
     }));
     if (!items.length) throw bad('Добавьте хотя бы один товар');
     if (items.some((i) => !i.product_name || !(i.price >= 0))) throw bad('Проверьте товары и цены');
@@ -307,8 +348,8 @@ app.get('/api/report', wrap(async (req, res) => {
       SUM(CASE WHEN o.type='delivery' THEN i.qty*i.price ELSE -i.qty*i.price END) AS sum
     FROM operation_items i JOIN operations o ON o.id=i.operation_id JOIN shops s ON s.id=o.shop_id ${f.sql}
     GROUP BY s.id, i.product_name ORDER BY s.name`, f.args);
-  const payments = await q(`SELECT o.shop_id, SUM(o.amount) AS paid FROM operations o
-    WHERE o.type='payment' ${f.and} GROUP BY o.shop_id`, f.args);
+  const payments = await q(`SELECT o.shop_id, s.name AS shop_name, SUM(o.amount) AS paid FROM operations o JOIN shops s ON s.id=o.shop_id
+    WHERE o.type='payment' ${f.and} GROUP BY o.shop_id, s.name`, f.args);
   res.json({ rows, payments });
 }));
 
@@ -316,6 +357,7 @@ app.get('/api/me', (req, res) => res.json({ user: req.user }));
 
 app.use((err, req, res, next) => {
   if (err && err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Неверный формат данных' });
+  if (err && err.type === 'entity.too.large') return res.status(413).json({ error: 'Файл слишком большой — попробуйте другое фото' });
   console.error(err);
   res.status(500).json({ error: 'Ошибка сервера' });
 });

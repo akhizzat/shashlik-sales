@@ -56,6 +56,20 @@ CREATE TABLE IF NOT EXISTS shop_photos (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_photo_shop ON shop_photos (shop_id);
+CREATE TABLE IF NOT EXISTS operation_photos (
+  id SERIAL PRIMARY KEY,
+  operation_id INT NOT NULL REFERENCES operations(id) ON DELETE CASCADE,
+  thumb TEXT NOT NULL,
+  full_img TEXT NOT NULL,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_photo_op ON operation_photos (operation_id);
+CREATE TABLE IF NOT EXISTS login_fails (
+  ip TEXT NOT NULL,
+  at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_login_fails ON login_fails (at);
 `;
 
 // типы: NUMERIC/BIGINT -> число, DATE/TIMESTAMP -> строка как есть
