@@ -509,6 +509,21 @@ app.get('/api/users/:id', wrap(async (req, res) => {
   if (!u) return res.status(404).json({ error: 'Сотрудник не найден' });
   res.json(u);
 }));
+// удалить можно только «пустой» профиль: без записей и без действий, кроме входов
+app.delete('/api/users/:id', wrap(async (req, res) => {
+  const id = intId(req.params.id);
+  const [u] = await q('SELECT id, name FROM users WHERE id=$1', [id]);
+  if (!u) return res.status(404).json({ error: 'Сотрудник не найден' });
+  const [{ c }] = await q('SELECT COUNT(*)::int c FROM operations WHERE created_by_id=$1 OR updated_by_id=$1', [id]);
+  if (c) throw bad('У сотрудника есть записи — такой профиль удалить нельзя');
+  const [{ a }] = await q("SELECT COUNT(*)::int a FROM activity WHERE user_id=$1 AND action NOT IN ('login', 'profile')", [id]);
+  if (a) throw bad('У сотрудника есть действия на сайте — такой профиль удалить нельзя');
+  await q('DELETE FROM activity WHERE user_id=$1', [id]);
+  await q('DELETE FROM users WHERE id=$1', [id]);
+  userCache.delete(id);
+  if (id !== req.uid) await act(req, 'user.delete', { id, text: u.name });
+  res.json({ ok: true });
+}));
 app.get('/api/activity', wrap(async (req, res) => {
   const where = []; const args = [];
   const add = (sql, v) => { args.push(v); where.push(sql.replace('?', '$' + args.length)); };

@@ -125,7 +125,7 @@
     'shop.create': ['Добавлен магазин', 'add'], 'shop.update': ['Изменён магазин', 'edit'], 'shop.delete': ['Удалён магазин', 'del'],
     'product.create': ['Добавлен товар', 'add'], 'product.update': ['Изменён товар', 'edit'], 'product.delete': ['Удалён товар', 'del'],
     'photo.add': ['Добавлено фото', 'add'], 'photo.delete': ['Удалено фото', 'del'],
-    login: ['Вход на сайт', 'login'], profile: ['Изменён профиль', 'edit'],
+    login: ['Вход на сайт', 'login'], profile: ['Изменён профиль', 'edit'], 'user.delete': ['Удалён профиль', 'del'],
   };
   // список действий, сгруппированный по дням
   function activityHtml(list, { showUser = true } = {}) {
@@ -1225,6 +1225,15 @@
       <div class="card act-card"><div class="card-head"><h3>Действия</h3></div><div id="uActs"><div class="skeleton" style="height:120px;margin:0 20px 20px"></div></div></div>`;
     if (u.thumb) $('#uAva').onclick = () => lightbox([{ thumb: u.thumb, full: u.thumb }]);
     $('#uJ').onclick = () => { Object.assign(J, { shop_id: '', type: '', from: '', to: '', q: '', user_id: String(u.id) }); };
+    if (!(u.deliveries + u.payments + u.returns)) {
+      const b = document.createElement('button');
+      b.className = 'btn btn-danger'; b.innerHTML = `${I.trash} Удалить профиль`; b.style.marginTop = '16px';
+      v.appendChild(b);
+      b.onclick = async () => {
+        if (!(await confirmBox(`Удалить профиль «${esc(u.name)}»? Записей у него нет.`))) return;
+        try { await api('/users/' + u.id, { method: 'DELETE' }); toast('Профиль удалён'); S.usersAt = 0; location.hash = '#/people'; } catch (e) { toast(e.message, 'err'); }
+      };
+    }
     activityFeed($('#uActs'), '&user_id=' + u.id, { showUser: false }).catch((e) => toast(e.message, 'err'));
   }
 
