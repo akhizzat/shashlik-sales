@@ -621,3 +621,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .stk-hd { flex-wrap: wrap; row-gap: 4px; }
 .stk-hd b { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 920px) { .stk-tag { font-size: 10.5px; padding: 2px 7px; } }
+
+.stock-hint { font-size: 12px; color: var(--muted); margin-top: 3px; line-height: 1.3; }
+.stock-hint b { color: var(--green); }
+.stock-hint.low b { color: #b45309; }
+.stock-hint.bad, .stock-hint.bad b { color: var(--red); font-weight: 700; }

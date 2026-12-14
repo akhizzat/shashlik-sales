@@ -391,11 +391,21 @@
   // ---------- new / edit operation ----------
   async function opView(params) {
     const v = shell('new'); loading(v);
-    await Promise.all([loadProducts(), loadShops()]); alive(v);
+    const [, , stock] = await Promise.all([loadProducts(), loadShops(), api('/stock').catch(() => null)]); alive(v);
     let op = null;
     if (params.edit) {
       op = await api('/operations/' + Number(params.edit)); alive(v);
     }
+    // остатки склада: при изменении записи её собственное количество уже вычтено — возвращаем его обратно
+    const pgTime = (t) => new Date(String(t).replace(' ', 'T').replace(/([+-]\d\d)$/, '$1:00')).getTime();
+    const stockLeft = {};
+    if (stock && stock.start) {
+      stock.products.forEach((p) => (stockLeft[p.id] = p.left));
+      if (op && op.type !== 'payment' && pgTime(op.created_at) >= pgTime(stock.start)) {
+        op.items.forEach((i) => { if (i.product_id in stockLeft) stockLeft[i.product_id] += op.type === 'delivery' ? Number(i.qty) : -Number(i.qty); });
+      }
+    }
+    const hasStock = (id) => Object.prototype.hasOwnProperty.call(stockLeft, id);
     const st = {
       type: op ? op.type : (params.type || localStorage.getItem('ss_lasttype') || 'delivery'),
       shop_id: op ? op.shop_id : (params.shop || ''),
@@ -460,7 +470,7 @@
         <div class="muted" style="font-size:12.5px;margin:-8px 0 12px">Цену можно изменить прямо в карточке товара</div>
         <div class="prod-grid">${prods.map((p) => `
           <div class="prod ${st.qty[p.id] > 0 ? 'on' : ''}" data-id="${p.id}">
-            <div class="info"><div class="nm">${esc(p.name)}</div><div class="pr"><input type="text" inputmode="numeric" class="pin" value="${fmt(st.price[p.id])}"> сум</div></div>
+            <div class="info"><div class="nm">${esc(p.name)}</div><div class="pr"><input type="text" inputmode="numeric" class="pin" value="${fmt(st.price[p.id])}"> сум</div>${hasStock(p.id) ? '<div class="stock-hint"></div>' : ''}</div>
             <div class="stepper"><button type="button" data-k="-1">−</button><input type="text" inputmode="decimal" class="q" value="${st.qty[p.id] || ''}" placeholder="0"><button type="button" data-k="1">+</button></div>
             <div class="line-sum"></div>
           </div>`).join('')}
@@ -517,7 +527,17 @@
         const sel = prods.filter((p) => st.qty[p.id] > 0);
         $('#lines').innerHTML = sel.length ? sel.map((p) => `<div class="ln"><span>${esc(p.name)} × ${fmt(st.qty[p.id], 2)}</span><b>${fmt(st.qty[p.id] * st.price[p.id])}</b></div>`).join('')
           : '<div class="muted" style="font-size:14px">Выберите количество товаров</div>';
-        $$('.prod[data-id]').forEach((el) => { const id = el.dataset.id; $('.line-sum', el).textContent = st.qty[id] > 0 ? '= ' + money(st.qty[id] * st.price[id]) : ''; });
+        $$('.prod[data-id]').forEach((el) => {
+          const id = el.dataset.id; $('.line-sum', el).textContent = st.qty[id] > 0 ? '= ' + money(st.qty[id] * st.price[id]) : '';
+          const h = $('.stock-hint', el); if (!h) return;
+          const left = stockLeft[id], q = st.qty[id] || 0;
+          let txt = `На складе: <b>${fmt(left, 2)}</b> шт`, cls = left > 0 ? '' : 'bad';
+          if (q > 0 && st.type === 'delivery') {
+            if (q > left) { txt = `На складе только <b>${fmt(Math.max(left, 0), 2)}</b> шт`; cls = 'bad'; }
+            else { txt = `На складе ${fmt(left, 2)} → останется <b>${fmt(left - q, 2)}</b> шт`; cls = left - q < 10 ? 'low' : ''; }
+          } else if (q > 0 && st.type === 'return') { txt = `На складе ${fmt(left, 2)} → станет <b>${fmt(left + q, 2)}</b> шт`; cls = ''; }
+          h.innerHTML = txt; h.className = 'stock-hint ' + cls;
+        });
       } else {
         const s = S.shops.find((x) => x.id == st.shop_id);
         $('#lines').innerHTML = s ? `<div class="ln"><span>Долг сейчас</span><b>${money(s.balance)}</b></div><div class="ln"><span>После оплаты</span><b>${money(s.balance - t + (op && op.type === 'payment' && op.shop_id == s.id ? op.amount : 0))}</b></div>` : '<div class="muted" style="font-size:14px">Выберите магазин</div>';
@@ -568,6 +588,10 @@
         if (!body.items.length) { toast('Укажите количество хотя бы одного товара', 'err'); return; }
       }
       if (opPh.busy || (shopPh && shopPh.busy)) { toast('Подождите, фото ещё обрабатываются', 'err'); return; }
+      if (st.type === 'delivery') {
+        const lack = prods.filter((p) => hasStock(p.id) && st.qty[p.id] > 0 && st.qty[p.id] > stockLeft[p.id]);
+        if (lack.length && !(await confirmBox(`<b>На складе не хватает:</b><br>${lack.map((p) => `${esc(p.name)} — отгружаете ${fmt(st.qty[p.id], 2)}, есть ${fmt(Math.max(stockLeft[p.id], 0), 2)} шт`).join('<br>')}<br><br>Всё равно сохранить? Остаток уйдёт в минус — потом сделайте «Приход» или «Пересчёт» на складе.`, 'Сохранить'))) return;
+      }
       $$('#save,#mSave').forEach((b) => (b.disabled = true));
       try {
         const r = op ? await api('/operations/' + op.id, { method: 'PUT', body }) : await api('/operations', { method: 'POST', body });
