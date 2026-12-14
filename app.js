@@ -10,8 +10,8 @@ const SECRET = process.env.APP_SECRET
 
 // ---------- auth: общий PIN-код ----------
 const sign = (data) => crypto.createHmac('sha256', SECRET).update(data).digest('base64url');
-function makeToken(user) {
-  const payload = Buffer.from(JSON.stringify({ u: user, t: Date.now() })).toString('base64url');
+function makeToken(user, id) {
+  const payload = Buffer.from(JSON.stringify({ u: user, id, t: Date.now() })).toString('base64url');
   return payload + '.' + sign(payload);
 }
 function readToken(tok) {
@@ -34,6 +34,32 @@ const wrap = (fn) => (req, res) => fn(req, res).catch((e) => {
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
 const q = db.query;
 
+// ---------- люди и журнал действий ----------
+const userCache = new Map(); // id -> { user, at }
+async function ensureUser(name) {
+  name = String(name || '').trim().slice(0, 60) || 'Без имени';
+  const [found] = await q('SELECT id, name FROM users WHERE lower(name)=lower($1)', [name]);
+  if (found) return found;
+  const [made] = await q('INSERT INTO users (name) VALUES ($1) ON CONFLICT ((lower(name))) DO UPDATE SET name=users.name RETURNING id, name', [name]);
+  return made;
+}
+async function getUser(id) {
+  const c = userCache.get(id);
+  if (c && Date.now() - c.at < 30000) return c.user;
+  const [u] = await q('SELECT id, name, last_seen FROM users WHERE id=$1', [id]);
+  if (u) userCache.set(id, { user: u, at: Date.now() });
+  return u;
+}
+const RU_TYPE = { delivery: 'Отгрузка', return: 'Возврат', payment: 'Оплата' };
+const rub = (n) => Math.round(Number(n) || 0).toLocaleString('ru-RU').replace(/\u00a0/g, ' ') + ' сум';
+async function act(req, action, { id = null, shop = null, text = '' } = {}) {
+  try {
+    await q('INSERT INTO activity (user_id, user_name, action, entity_id, shop_id, summary) VALUES ($1,$2,$3,$4,$5,$6)',
+      [req.uid || null, req.user || null, action, id, shop, String(text || '').slice(0, 300)]);
+  } catch (e) { console.error('activity log', e); }
+}
+const shopName = async (id) => ((await q('SELECT name FROM shops WHERE id=$1', [id]))[0] || {}).name || '';
+
 // неудачные входы храним в базе: лимит не сбрасывается при перезапуске сервера
 const TOKEN_DAYS = 90;
 app.post('/api/login', wrap(async (req, res) => {
@@ -52,8 +78,11 @@ app.post('/api/login', wrap(async (req, res) => {
     return res.status(401).json({ error: 'Неверный PIN-код' });
   }
   await q('DELETE FROM login_fails WHERE ip=$1', [ip]);
-  const user = String(name || '').trim().slice(0, 60) || 'Без имени';
-  res.json({ token: makeToken(user), user });
+  const u = await ensureUser(name);
+  await q('UPDATE users SET last_seen=now() WHERE id=$1', [u.id]);
+  req.uid = u.id; req.user = u.name;
+  await act(req, 'login');
+  res.json({ token: makeToken(u.name, u.id), user: u.name, id: u.id });
 }));
 
 app.get('/api/health', wrap(async (req, res) => {
@@ -65,8 +94,15 @@ app.use('/api', (req, res, next) => {
   const tok = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   const t = readToken(tok);
   if (!t || !(Date.now() - (t.t || 0) < TOKEN_DAYS * 864e5)) return res.status(401).json({ error: 'Требуется вход' });
-  req.user = t.u;
-  next();
+  (async () => {
+    let u = t.id ? await getUser(t.id) : null;
+    if (!u) u = await ensureUser(t.u); // старый вход без профиля или профиль удалён
+    req.uid = u.id; req.user = u.name;
+    if (!u.last_seen || Date.now() - new Date(u.last_seen).getTime() > 5 * 60e3) {
+      u.last_seen = new Date().toISOString();
+      q('UPDATE users SET last_seen=now() WHERE id=$1', [u.id]).catch(() => {});
+    }
+  })().then(() => next(), (e) => { console.error(e); res.status(500).json({ error: 'Ошибка сервера: ' + e.message }); });
 });
 
 const isDate = (v) => {
@@ -87,13 +123,21 @@ app.post('/api/products', wrap(async (req, res) => {
   if (!(num(price) >= 0)) throw bad('Неверная цена');
   const [r] = await q(`INSERT INTO products (name, price, unit, sort)
     VALUES ($1, $2, $3, (SELECT COALESCE(MAX(sort),0)+1 FROM products)) RETURNING id`, [String(name).trim(), num(price), unit || 'порция']);
+  await act(req, 'product.create', { id: r.id, text: `${String(name).trim()} · ${rub(num(price))}` });
   res.json({ id: r.id });
 }));
 app.put('/api/products/:id', wrap(async (req, res) => {
   const { name, price, unit, active } = req.body || {};
   if (!String(name || '').trim()) throw bad('Укажите название');
   if (!(num(price) >= 0)) throw bad('Неверная цена');
-  await q('UPDATE products SET name=$1, price=$2, unit=$3, active=$4 WHERE id=$5', [String(name).trim(), num(price), unit || 'порция', !!active, intId(req.params.id)]);
+  const pid = intId(req.params.id);
+  const [old] = await q('SELECT name, price, active FROM products WHERE id=$1', [pid]);
+  await q('UPDATE products SET name=$1, price=$2, unit=$3, active=$4 WHERE id=$5', [String(name).trim(), num(price), unit || 'порция', !!active, pid]);
+  const ch = [];
+  if (old && old.name !== String(name).trim()) ch.push(`было «${old.name}»`);
+  if (old && Number(old.price) !== num(price)) ch.push(`цена ${rub(old.price)} → ${rub(num(price))}`);
+  if (old && !!old.active !== !!active) ch.push(active ? 'снова активен' : 'скрыт');
+  await act(req, 'product.update', { id: pid, text: [String(name).trim(), ...ch].join(' · ') });
   res.json({ ok: true });
 }));
 
@@ -101,7 +145,9 @@ app.delete('/api/products/:id', wrap(async (req, res) => {
   const id = intId(req.params.id);
   const [{ c }] = await q('SELECT COUNT(*)::int c FROM operation_items WHERE product_id=$1', [id]);
   if (c) throw bad('Товар уже есть в записях — его можно только скрыть (снять галочку «Активен»)');
+  const [old] = await q('SELECT name FROM products WHERE id=$1', [id]);
   await q('DELETE FROM products WHERE id=$1', [id]);
+  if (old) await act(req, 'product.delete', { id, text: old.name });
   res.json({ ok: true });
 }));
 
@@ -143,13 +189,24 @@ function shopFields(b) {
   return [name, s(b.address), s(b.phone), s(b.contact), s(b.note)];
 }
 app.post('/api/shops', wrap(async (req, res) => {
-  const [r] = await q('INSERT INTO shops (name, address, phone, contact, note) VALUES ($1,$2,$3,$4,$5) RETURNING id', shopFields(req.body || {}));
+  const f = shopFields(req.body || {});
+  const [r] = await q('INSERT INTO shops (name, address, phone, contact, note) VALUES ($1,$2,$3,$4,$5) RETURNING id', f);
+  await act(req, 'shop.create', { id: r.id, shop: r.id, text: f[0] + (f[1] ? ' · ' + f[1] : '') });
   res.json({ id: r.id });
 }));
 app.put('/api/shops/:id', wrap(async (req, res) => {
   const b = req.body || {};
-  await q('UPDATE shops SET name=$1, address=$2, phone=$3, contact=$4, note=$5, active=$6 WHERE id=$7',
-    [...shopFields(b), !(b.active === false || b.active === 0), intId(req.params.id)]);
+  const sid = intId(req.params.id);
+  const f = shopFields(b); const active = !(b.active === false || b.active === 0);
+  const [old] = await q('SELECT * FROM shops WHERE id=$1', [sid]);
+  await q('UPDATE shops SET name=$1, address=$2, phone=$3, contact=$4, note=$5, active=$6 WHERE id=$7', [...f, active, sid]);
+  if (old) {
+    const ch = [];
+    if (old.name !== f[0]) ch.push(`было «${old.name}»`);
+    ['address', 'phone', 'contact', 'note'].forEach((k, i) => { if ((old[k] || null) !== f[i + 1]) ch.push({ address: 'адрес', phone: 'телефон', contact: 'контакт', note: 'заметка' }[k]); });
+    if (!!old.active !== active) ch.push(active ? 'возвращён из архива' : 'перенесён в архив');
+    if (ch.length) await act(req, 'shop.update', { id: sid, shop: sid, text: [f[0], ...ch].join(' · ') });
+  }
   res.json({ ok: true });
 }));
 
@@ -185,6 +242,7 @@ app.post('/api/shops/:id/photos', wrap(async (req, res) => {
   const [{ c }] = await q('SELECT COUNT(*)::int c FROM shop_photos WHERE shop_id=$1 AND kind=$2', [id, kind]);
   if (c >= max) throw bad(kind === 'invoice' ? `У магазина уже ${max} фото накладных` : `У магазина уже ${max} фото — удалите лишние`);
   const [r] = await q('INSERT INTO shop_photos (shop_id, icon, thumb, full_img, created_by, kind) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id', [id, icon, thumb, full, req.user, kind]);
+  await act(req, 'photo.add', { id: r.id, shop: id, text: `${kind === 'invoice' ? 'Накладная' : 'Фото магазина'} · ${await shopName(id)}` });
   res.json({ id: r.id });
 }));
 app.get('/api/photos/:pid', wrap(async (req, res) => {
@@ -194,7 +252,10 @@ app.get('/api/photos/:pid', wrap(async (req, res) => {
   res.json(r);
 }));
 app.delete('/api/photos/:pid', wrap(async (req, res) => {
-  await q('DELETE FROM shop_photos WHERE id=$1', [intId(req.params.pid)]);
+  const pid = intId(req.params.pid);
+  const [ph] = await q('SELECT ph.shop_id, ph.kind, s.name FROM shop_photos ph JOIN shops s ON s.id=ph.shop_id WHERE ph.id=$1', [pid]);
+  await q('DELETE FROM shop_photos WHERE id=$1', [pid]);
+  if (ph) await act(req, 'photo.delete', { id: pid, shop: ph.shop_id, text: `${ph.kind === 'invoice' ? 'Накладная' : 'Фото магазина'} · ${ph.name}` });
   res.json({ ok: true });
 }));
 
@@ -206,11 +267,12 @@ app.post('/api/operations/:id/photos', wrap(async (req, res) => {
   const id = intId(req.params.id);
   const { thumb, full } = req.body || {};
   if (!isImg(thumb, 250e3) || !isImg(full, 3.6e6)) throw bad('Неверный файл фотографии');
-  const [op] = await q('SELECT id FROM operations WHERE id=$1', [id]);
+  const [op] = await q('SELECT o.id, o.type, o.shop_id, s.name FROM operations o JOIN shops s ON s.id=o.shop_id WHERE o.id=$1', [id]);
   if (!op) throw bad('Запись не найдена');
   const [{ c }] = await q('SELECT COUNT(*)::int c FROM operation_photos WHERE operation_id=$1', [id]);
   if (c >= 20) throw bad('К одной записи можно прикрепить не больше 20 фото');
   const [r] = await q('INSERT INTO operation_photos (operation_id, thumb, full_img, created_by) VALUES ($1,$2,$3,$4) RETURNING id', [id, thumb, full, req.user]);
+  await act(req, 'photo.add', { id, shop: op.shop_id, text: `Фото накладной · ${RU_TYPE[op.type]} · ${op.name}` });
   res.json({ id: r.id });
 }));
 app.get('/api/op-photos/:pid', wrap(async (req, res) => {
@@ -220,7 +282,10 @@ app.get('/api/op-photos/:pid', wrap(async (req, res) => {
   res.json(r);
 }));
 app.delete('/api/op-photos/:pid', wrap(async (req, res) => {
-  await q('DELETE FROM operation_photos WHERE id=$1', [intId(req.params.pid)]);
+  const pid = intId(req.params.pid);
+  const [ph] = await q('SELECT o.id, o.type, o.shop_id, s.name FROM operation_photos p JOIN operations o ON o.id=p.operation_id JOIN shops s ON s.id=o.shop_id WHERE p.id=$1', [pid]);
+  await q('DELETE FROM operation_photos WHERE id=$1', [pid]);
+  if (ph) await act(req, 'photo.delete', { id: ph.id, shop: ph.shop_id, text: `Фото накладной · ${RU_TYPE[ph.type]} · ${ph.name}` });
   res.json({ ok: true });
 }));
 
@@ -228,7 +293,9 @@ app.delete('/api/shops/:id', wrap(async (req, res) => {
   const id = intId(req.params.id);
   const [{ c }] = await q('SELECT COUNT(*)::int c FROM operations WHERE shop_id=$1', [id]);
   if (c) throw bad('У магазина есть записи — сначала удалите их или переведите магазин в архив');
+  const nm = await shopName(id);
   await q('DELETE FROM shops WHERE id=$1', [id]);
+  await act(req, 'shop.delete', { id, shop: id, text: nm });
   res.json({ ok: true });
 }));
 
@@ -237,6 +304,7 @@ function filters(qs, { shopJoin = true } = {}) {
   const where = []; const args = [];
   const p = (v) => { args.push(v); return '$' + args.length; };
   if (qs.shop_id) where.push('o.shop_id=' + p(intId(qs.shop_id)));
+  if (qs.user_id) where.push('o.created_by_id=' + p(intId(qs.user_id)));
   if (['delivery', 'return', 'payment'].includes(qs.type)) where.push('o.type=' + p(qs.type));
   if (isDate(qs.from)) where.push('o.op_date>=' + p(qs.from));
   if (isDate(qs.to)) where.push('o.op_date<=' + p(qs.to));
@@ -282,7 +350,7 @@ async function saveOperation(req, id) {
   if (!['delivery', 'return', 'payment'].includes(b.type)) throw bad('Неверный тип операции');
   if (!b.shop_id) throw bad('Выберите магазин');
   if (!isDate(b.op_date)) throw bad('Неверная дата');
-  const [shopRow] = await q('SELECT id FROM shops WHERE id=$1', [intId(b.shop_id)]);
+  const [shopRow] = await q('SELECT id, name FROM shops WHERE id=$1', [intId(b.shop_id)]);
   if (!shopRow) throw bad('Магазин не найден — обновите страницу');
   let amount = 0; let items = [];
   if (b.type === 'payment') {
@@ -298,13 +366,14 @@ async function saveOperation(req, id) {
     amount = items.reduce((s, i) => s + i.qty * i.price, 0);
   }
   const vals = [intId(b.shop_id), b.type, b.op_date, amount, b.type === 'payment' ? (b.method || 'Наличные') : null, String(b.note || '').trim() || null];
-  return db.tx(async (t) => {
+  const [old] = id ? await q('SELECT o.type, o.amount, o.shop_id, o.op_date, s.name FROM operations o JOIN shops s ON s.id=o.shop_id WHERE o.id=$1', [id]) : [];
+  const saved = await db.tx(async (t) => {
     if (id) {
-      const r = await t.query('UPDATE operations SET shop_id=$1, type=$2, op_date=$3, amount=$4, method=$5, note=$6, updated_at=now() WHERE id=$7 RETURNING id', [...vals, id]);
+      const r = await t.query('UPDATE operations SET shop_id=$1, type=$2, op_date=$3, amount=$4, method=$5, note=$6, updated_at=now(), updated_by=$8, updated_by_id=$9 WHERE id=$7 RETURNING id', [...vals, id, req.user, req.uid]);
       if (!r.length) throw Object.assign(new Error('Запись не найдена'), { status: 404 });
       await t.query('DELETE FROM operation_items WHERE operation_id=$1', [id]);
     } else {
-      const [r] = await t.query('INSERT INTO operations (shop_id, type, op_date, amount, method, note, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id', [...vals, req.user]);
+      const [r] = await t.query('INSERT INTO operations (shop_id, type, op_date, amount, method, note, created_by, created_by_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id', [...vals, req.user, req.uid]);
       id = r.id;
     }
     if (items.length) {
@@ -314,11 +383,28 @@ async function saveOperation(req, id) {
     }
     return id;
   });
+  const qty = items.reduce((a, i) => a + i.qty, 0);
+  const parts = [RU_TYPE[b.type], shopRow.name, rub(amount)];
+  if (items.length) parts.push(`${Math.round(qty * 100) / 100} шт`);
+  if (b.type === 'payment') parts.push(vals[4]);
+  if (old) {
+    const ch = [];
+    if (Number(old.amount) !== amount) ch.push(`было ${rub(old.amount)}`);
+    if (old.type !== b.type) ch.push(`был тип «${RU_TYPE[old.type]}»`);
+    if (old.shop_id !== shopRow.id) ch.push(`был магазин «${old.name}»`);
+    if (String(old.op_date).slice(0, 10) !== b.op_date) ch.push(`была дата ${String(old.op_date).slice(0, 10).split('-').reverse().join('.')}`);
+    parts.push(...ch);
+  }
+  await act(req, old ? 'op.update' : 'op.create', { id: saved, shop: shopRow.id, text: parts.join(' · ') });
+  return saved;
 }
 app.post('/api/operations', wrap(async (req, res) => res.json({ id: await saveOperation(req) })));
 app.put('/api/operations/:id', wrap(async (req, res) => res.json({ id: await saveOperation(req, intId(req.params.id)) })));
 app.delete('/api/operations/:id', wrap(async (req, res) => {
-  await q('DELETE FROM operations WHERE id=$1', [intId(req.params.id)]);
+  const oid = intId(req.params.id);
+  const [o] = await q('SELECT o.type, o.amount, o.shop_id, o.op_date, o.created_by, s.name FROM operations o JOIN shops s ON s.id=o.shop_id WHERE o.id=$1', [oid]);
+  await q('DELETE FROM operations WHERE id=$1', [oid]);
+  if (o) await act(req, 'op.delete', { id: oid, shop: o.shop_id, text: `${RU_TYPE[o.type]} · ${o.name} · ${rub(o.amount)} · от ${String(o.op_date).slice(0, 10).split('-').reverse().join('.')}${o.created_by ? ' · вносил(а) ' + o.created_by : ''}` });
   res.json({ ok: true });
 }));
 
@@ -370,7 +456,69 @@ app.get('/api/report', wrap(async (req, res) => {
   res.json({ rows, payments });
 }));
 
-app.get('/api/me', (req, res) => res.json({ user: req.user }));
+// ---------- профиль, сотрудники, история действий ----------
+const USER_STATS = `
+  (SELECT COUNT(*) FROM operations o WHERE o.created_by_id=u.id AND o.type='delivery')::int AS deliveries,
+  (SELECT COALESCE(SUM(amount),0) FROM operations o WHERE o.created_by_id=u.id AND o.type='delivery') AS delivered,
+  (SELECT COUNT(*) FROM operations o WHERE o.created_by_id=u.id AND o.type='return')::int AS returns,
+  (SELECT COUNT(*) FROM operations o WHERE o.created_by_id=u.id AND o.type='payment')::int AS payments,
+  (SELECT COALESCE(SUM(amount),0) FROM operations o WHERE o.created_by_id=u.id AND o.type='payment') AS collected,
+  (SELECT MAX(at) FROM activity a WHERE a.user_id=u.id AND a.action <> 'login') AS last_action`;
+app.get('/api/me', wrap(async (req, res) => {
+  const [u] = await q(`SELECT u.id, u.name, u.phone, u.icon, u.thumb, u.created_at, u.last_seen, ${USER_STATS} FROM users u WHERE u.id=$1`, [req.uid]);
+  res.json(u);
+}));
+app.put('/api/me', wrap(async (req, res) => {
+  const name = String((req.body || {}).name || '').trim().slice(0, 60);
+  const phone = String((req.body || {}).phone || '').trim().slice(0, 40) || null;
+  if (!name) throw bad('Укажите имя');
+  const [dup] = await q('SELECT id FROM users WHERE lower(name)=lower($1) AND id<>$2', [name, req.uid]);
+  if (dup) throw bad('Такое имя уже занято другим сотрудником');
+  const [old] = await q('SELECT name, phone FROM users WHERE id=$1', [req.uid]);
+  await q('UPDATE users SET name=$1, phone=$2 WHERE id=$3', [name, phone, req.uid]);
+  if (old && old.name !== name) {
+    await q('UPDATE operations SET created_by=$1 WHERE created_by_id=$2', [name, req.uid]);
+    await q('UPDATE operations SET updated_by=$1 WHERE updated_by_id=$2', [name, req.uid]);
+    await q('UPDATE activity SET user_name=$1 WHERE user_id=$2', [name, req.uid]);
+  }
+  userCache.delete(req.uid);
+  const ch = [];
+  if (old && old.name !== name) ch.push(`имя: «${old.name}» → «${name}»`);
+  if (old && (old.phone || null) !== phone) ch.push('телефон');
+  req.user = name;
+  if (ch.length) await act(req, 'profile', { id: req.uid, text: ch.join(' · ') });
+  res.json({ ok: true, name, token: makeToken(name, req.uid) });
+}));
+app.post('/api/me/photo', wrap(async (req, res) => {
+  const { icon, thumb } = req.body || {};
+  if (!isImg(icon, 60e3) || !isImg(thumb, 250e3)) throw bad('Неверный файл фотографии');
+  await q('UPDATE users SET icon=$1, thumb=$2 WHERE id=$3', [icon, thumb, req.uid]);
+  await act(req, 'profile', { id: req.uid, text: 'новое фото профиля' });
+  res.json({ ok: true });
+}));
+app.delete('/api/me/photo', wrap(async (req, res) => {
+  await q('UPDATE users SET icon=NULL, thumb=NULL WHERE id=$1', [req.uid]);
+  await act(req, 'profile', { id: req.uid, text: 'фото профиля удалено' });
+  res.json({ ok: true });
+}));
+app.get('/api/users', wrap(async (req, res) => {
+  res.json(await q(`SELECT u.id, u.name, u.phone, u.icon, u.last_seen, ${USER_STATS} FROM users u ORDER BY u.last_seen DESC NULLS LAST, u.id`));
+}));
+app.get('/api/users/:id', wrap(async (req, res) => {
+  const [u] = await q(`SELECT u.id, u.name, u.phone, u.icon, u.thumb, u.created_at, u.last_seen, ${USER_STATS} FROM users u WHERE u.id=$1`, [intId(req.params.id)]);
+  if (!u) return res.status(404).json({ error: 'Сотрудник не найден' });
+  res.json(u);
+}));
+app.get('/api/activity', wrap(async (req, res) => {
+  const where = []; const args = [];
+  const add = (sql, v) => { args.push(v); where.push(sql.replace('?', '$' + args.length)); };
+  if (req.query.user_id) add('a.user_id=?', intId(req.query.user_id));
+  if (req.query.shop_id) add('a.shop_id=?', intId(req.query.shop_id));
+  if (req.query.before) add('a.id<?', intId(req.query.before));
+  if (req.query.no_login) where.push("a.action <> 'login'");
+  const limit = Math.min(Number(req.query.limit) || 60, 200);
+  res.json(await q(`SELECT a.* FROM activity a ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY a.id DESC LIMIT ${limit}`, args));
+}));
 
 app.use((err, req, res, next) => {
   if (err && err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Неверный формат данных' });

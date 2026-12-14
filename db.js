@@ -71,6 +71,36 @@ CREATE TABLE IF NOT EXISTS login_fails (
   at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_login_fails ON login_fails (at);
+CREATE TABLE IF NOT EXISTS users (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  phone TEXT,
+  icon TEXT,
+  thumb TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_seen TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_name ON users (lower(name));
+ALTER TABLE operations ADD COLUMN IF NOT EXISTS created_by_id INT;
+ALTER TABLE operations ADD COLUMN IF NOT EXISTS updated_by_id INT;
+ALTER TABLE operations ADD COLUMN IF NOT EXISTS updated_by TEXT;
+CREATE TABLE IF NOT EXISTS activity (
+  id SERIAL PRIMARY KEY,
+  user_id INT,
+  user_name TEXT,
+  action TEXT NOT NULL,
+  entity_id INT,
+  shop_id INT,
+  summary TEXT,
+  at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_act_at ON activity (at);
+CREATE INDEX IF NOT EXISTS idx_act_user ON activity (user_id);
+CREATE INDEX IF NOT EXISTS idx_act_shop ON activity (shop_id);
+-- профили для тех, кто уже вносил записи, и привязка их записей
+INSERT INTO users (name) SELECT DISTINCT ON (lower(created_by)) created_by FROM operations
+  WHERE created_by IS NOT NULL AND btrim(created_by) <> '' ON CONFLICT ((lower(name))) DO NOTHING;
+UPDATE operations o SET created_by_id = u.id FROM users u WHERE o.created_by_id IS NULL AND lower(o.created_by) = lower(u.name);
 `;
 
 // типы: NUMERIC/BIGINT -> число, DATE/TIMESTAMP -> строка как есть

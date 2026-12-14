@@ -84,6 +84,8 @@
   const S = {
     token: localStorage.getItem('ss_token'),
     user: localStorage.getItem('ss_user') || '',
+    uid: Number(localStorage.getItem('ss_uid')) || 0,
+    users: {}, usersList: [], usersAt: 0,
     products: [], shops: [],
     period: localStorage.getItem('ss_period') || 'month',
   };
@@ -102,6 +104,69 @@
   }
   const loadProducts = async () => (S.products = await api('/products'));
   const loadShops = async () => (S.shops = await api('/shops'));
+  async function loadUsers(force) {
+    if (!force && S.usersAt && Date.now() - S.usersAt < 60000) return;
+    const list = await api('/users');
+    S.usersList = list; S.users = Object.fromEntries(list.map((u) => [u.id, u])); S.usersAt = Date.now();
+    if (!S.uid) { const me = await api('/me'); S.uid = me.id; localStorage.setItem('ss_uid', me.id); }
+    const me = S.users[S.uid];
+    if (me && me.name !== S.user) { S.user = me.name; localStorage.setItem('ss_user', me.name); }
+  }
+  const hhmm = (ts) => tsLocal(ts).slice(-5);
+  // аватар сотрудника: фото, если загружено, иначе буквы
+  function uAva(id, name, cls = '') {
+    const u = S.users[id];
+    const icon = u && u.icon;
+    const nm = (u && u.name) || name || '?';
+    return `<span class="u-ava ${cls}" style="background:${icon ? 'var(--surface-2)' : shopColor((id || 0) + 3)}">${icon ? `<img src="${icon}" alt="">` : esc(initials(nm))}</span>`;
+  }
+  const ACT = {
+    'op.create': ['Новая запись', 'add'], 'op.update': ['Изменена запись', 'edit'], 'op.delete': ['Удалена запись', 'del'],
+    'shop.create': ['Добавлен магазин', 'add'], 'shop.update': ['Изменён магазин', 'edit'], 'shop.delete': ['Удалён магазин', 'del'],
+    'product.create': ['Добавлен товар', 'add'], 'product.update': ['Изменён товар', 'edit'], 'product.delete': ['Удалён товар', 'del'],
+    'photo.add': ['Добавлено фото', 'add'], 'photo.delete': ['Удалено фото', 'del'],
+    login: ['Вход на сайт', 'login'], profile: ['Изменён профиль', 'edit'],
+  };
+  // список действий, сгруппированный по дням
+  function activityHtml(list, { showUser = true } = {}) {
+    if (!list.length) return '<div class="empty">Действий пока нет</div>';
+    const groups = {};
+    list.forEach((a) => { const d = tsLocal(a.at).slice(0, 10); (groups[d] ||= []).push(a); });
+    return Object.entries(groups).map(([d, items]) => {
+      const [dd, mm, yy] = d.split('.');
+      return `<div class="act-day">${dateHuman(`${yy}-${mm}-${dd}`, true)}</div>` + items.map((a) => {
+        const [label, kind] = ACT[a.action] || [a.action, 'edit'];
+        return `<div class="act ${kind}" data-act="${a.id}">
+          ${showUser ? `<a href="#/user/${a.user_id || 0}" class="act-ava" data-stop>${uAva(a.user_id, a.user_name, 'sm')}</a>` : `<span class="act-dot"></span>`}
+          <div class="act-body"><div class="act-top">${showUser ? `<b>${esc(a.user_name || '—')}</b>` : ''}<span class="act-lbl">${label}</span></div>
+            ${a.summary ? `<div class="act-sum">${esc(a.summary)}</div>` : ''}</div>
+          <div class="act-time">${hhmm(a.at)}</div></div>`;
+      }).join('');
+    }).join('');
+  }
+  function bindActivity(root, list) {
+    $$('[data-stop]', root).forEach((x) => (x.onclick = (e) => e.stopPropagation()));
+    $$('[data-act]', root).forEach((el) => (el.onclick = async () => {
+      const a = list.find((x) => x.id == el.dataset.act);
+      if (!a) return;
+      if (/^op\.(create|update)$/.test(a.action) || (a.action === 'photo.add' && /накладной/.test(a.summary || ''))) {
+        try { const o = await api('/operations/' + a.entity_id); opModal(o); } catch { toast('Запись уже удалена', 'err'); }
+      } else if (a.shop_id && !/delete/.test(a.action)) location.hash = '#/shop/' + a.shop_id;
+      else if (a.action === 'login' || a.action === 'profile') location.hash = '#/user/' + a.user_id;
+    }));
+  }
+  // подгружаемая лента действий
+  async function activityFeed(box, query, opts) {
+    let list = [];
+    const more = async () => {
+      const r = await api('/activity?limit=60' + query + (list.length ? '&before=' + list[list.length - 1].id : ''));
+      list = list.concat(r);
+      box.innerHTML = `<div class="act-list">${activityHtml(list, opts)}</div>` + (r.length === 60 ? '<button class="btn btn-block" id="actMore" style="margin-top:12px">Показать ещё</button>' : '');
+      bindActivity(box, list);
+      const m = $('#actMore', box); if (m) m.onclick = () => { m.disabled = true; more().catch((e) => toast(e.message, 'err')); };
+    };
+    await more();
+  }
 
   function toast(msg, kind = 'ok') {
     const el = document.createElement('div');
@@ -159,11 +224,11 @@
       <aside class="sidebar">
         <div class="brand"><div class="brand-logo">${LOGO}</div><div><b>Шашлык · Учёт</b><small>продажи по магазинам</small></div></div>
         <a href="#/new" class="btn btn-primary btn-block side-cta">${I.plus} Новая запись</a>
-        <nav class="side-nav">${NAV.map((n) => `<a href="${n.href}" class="${active === n.key ? 'active' : ''}">${n.icon}${n.label}</a>`).join('')}<a href="/instrukciya.pdf" target="_blank" rel="noopener">${I.note}Инструкция</a></nav>
-        <div class="side-foot"><div class="avatar">${esc(initials(S.user))}</div><div class="who"><b>${esc(S.user)}</b><small>в системе</small></div>
+        <nav class="side-nav">${NAV.map((n) => `<a href="${n.href}" class="${active === n.key ? 'active' : ''}">${n.icon}${n.label}</a>`).join('')}<a href="#/people" class="${active === 'people' ? 'active' : ''}">${I.user}Сотрудники</a><a href="#/activity" class="${active === 'activity' ? 'active' : ''}">${I.list}История действий</a><a href="/instrukciya.pdf" target="_blank" rel="noopener">${I.note}Инструкция</a></nav>
+        <div class="side-foot"><a href="#/profile" class="me-link">${uAva(S.uid, S.user, 'md')}<div class="who"><b>${esc(S.user)}</b><small>мой профиль</small></div></a>
           <button class="icon-btn" title="Выйти" id="logout">${I.out}</button></div>
       </aside>
-      <header class="topbar"><div class="brand-logo">${LOGO}</div><b>Шашлык · Учёт</b><span class="spacer"></span><div class="avatar" style="width:32px;height:32px;font-size:13px;background:#efe9e2;color:var(--accent)">${esc(initials(S.user))}</div></header>
+      <header class="topbar"><div class="brand-logo">${LOGO}</div><b>Шашлык · Учёт</b><span class="spacer"></span><a href="#/profile" title="Мой профиль">${uAva(S.uid, S.user, 'md')}</a></header>
       <main class="main" id="view"></main>
       <nav class="bottom-nav">
         <a href="#/" class="${active === 'home' ? 'active' : ''}">${I.home}Главная</a>
@@ -197,8 +262,8 @@
       const btn = $('button', e.target); btn.disabled = true;
       try {
         const r = await api('/login', { method: 'POST', body: { name: fd.get('name'), pin: fd.get('pin') } });
-        S.token = r.token; S.user = r.user;
-        localStorage.setItem('ss_token', r.token); localStorage.setItem('ss_user', r.user);
+        S.token = r.token; S.user = r.user; S.uid = r.id; S.usersAt = 0;
+        localStorage.setItem('ss_token', r.token); localStorage.setItem('ss_user', r.user); localStorage.setItem('ss_uid', r.id);
         if (location.hash === '#/' || !location.hash) route(); else location.hash = '#/';
       } catch (err) { toast(err.message, 'err'); btn.disabled = false; }
     };
@@ -542,7 +607,10 @@
         ${o.method ? `<div><span class="muted">Способ:</span> <b>${esc(o.method)}</b></div>` : ''}
         ${o.note ? `<div><span class="muted">Комментарий:</span> ${esc(o.note)}</div>` : ''}
         ${o.photo_count ? `<div><div class="muted" style="font-size:13px;font-weight:700;margin-bottom:6px">Фото накладной</div><div class="ph-grid ro" id="mph">${'<div class="ph-tile ph-wait">Загрузка…</div>'.repeat(Math.min(o.photo_count, 4))}</div></div>` : ''}
-        <div class="muted" style="font-size:13px">Записал(а): ${esc(o.created_by || '—')} · ${esc(tsLocal(o.created_at))}</div>
+        <div class="authors">
+          <a href="#/user/${o.created_by_id || 0}" class="author" data-close>${uAva(o.created_by_id, o.created_by, 'sm')}<div><small>${o.type === 'payment' ? 'Принял(а) оплату' : o.type === 'return' ? 'Оформил(а) возврат' : 'Отгрузил(а)'}</small><b>${esc(o.created_by || '—')}</b><span>${esc(tsLocal(o.created_at))}</span></div></a>
+          ${o.updated_by ? `<a href="#/user/${o.updated_by_id || 0}" class="author" data-close>${uAva(o.updated_by_id, o.updated_by, 'sm')}<div><small>Изменил(а)</small><b>${esc(o.updated_by)}</b><span>${esc(tsLocal(o.updated_at))}</span></div></a>` : ''}
+        </div>
       </div>`,
       foot: `<button class="btn btn-danger" id="mdel">${I.trash} Удалить</button><span class="spacer"></span><a class="btn btn-dark" href="#/new?edit=${o.id}" data-close>${I.edit} Изменить</a>`,
       onMount: (el, close) => {
@@ -574,15 +642,16 @@
           <div class="op-ic ${o.type}">${typeIcon(o.type)}</div>
           <div class="op-body"><div class="t">${showShop ? esc(o.shop_name) : TYPES[o.type].name}${showShop ? `<span class="badge ${TYPES[o.type].badge}">${TYPES[o.type].name}</span>` : ''}</div>
             <div class="d">${o.type === 'payment' ? esc(o.method || '') : o.items.map((i) => `${esc(i.product_name)} × ${fmt(i.qty, 2)}`).join(', ')}${o.note ? ' · ' + esc(o.note) : ''}</div>
-            ${o.type === 'payment' || !o.items.length ? '' : `<div class="op-qty ${o.type}">${o.type === 'return' ? 'Возвращено' : 'Всего'}: <b>${fmt(o.items.reduce((a, i) => a + +i.qty, 0), 2)} шт</b></div>`}${o.photo_count ? ` <span class="op-ph">${I.camera}${o.photo_count}</span>` : ''}</div>
-          <div class="op-amt ${o.type}">${o.type === 'delivery' ? '' : o.type === 'return' ? '−' : '+'}${money(o.amount)}<small>${esc(o.created_by || '')}</small></div>
+            ${o.type === 'payment' || !o.items.length ? '' : `<div class="op-qty ${o.type}">${o.type === 'return' ? 'Возвращено' : 'Всего'}: <b>${fmt(o.items.reduce((a, i) => a + +i.qty, 0), 2)} шт</b></div>`}${o.photo_count ? ` <span class="op-ph">${I.camera}${o.photo_count}</span>` : ''}
+            <div class="op-who">${uAva(o.created_by_id, o.created_by, 'xs')}<span>${esc(o.created_by || '—')} · ${hhmm(o.created_at)}${o.updated_by ? ` · изм. ${esc(o.updated_by)}` : ''}</span></div></div>
+          <div class="op-amt ${o.type}">${o.type === 'delivery' ? '' : o.type === 'return' ? '−' : '+'}${money(o.amount)}</div>
         </div>`).join('')}</div></div>`;
     }).join('');
     return { html, bind: (root) => $$('[data-op]', root).forEach((el) => (el.onclick = () => opModal(ops.find((o) => o.id == el.dataset.op), onChange))) };
   }
 
   // ---------- journal ----------
-  const J = { shop_id: '', type: '', from: '', to: '', q: '' };
+  const J = { shop_id: '', type: '', from: '', to: '', q: '', user_id: '' };
   let jSeq = 0;
   async function journalView() {
     const v = shell('journal');
@@ -594,6 +663,7 @@
         <input class="input f-search" id="fq" placeholder="Поиск: магазин, комментарий, автор" value="${esc(J.q)}">
         <select class="input" id="fs"><option value="">Все магазины</option>${S.shops.map((s) => `<option value="${s.id}" ${J.shop_id == s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
         <select class="input" id="ft"><option value="">Все типы</option>${Object.entries(TYPES).map(([k, t]) => `<option value="${k}" ${J.type === k ? 'selected' : ''}>${t.many}</option>`).join('')}</select>
+        <select class="input" id="fu"><option value="">Все сотрудники</option>${S.usersList.map((u) => `<option value="${u.id}" ${J.user_id == u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>
         <input class="input" type="date" id="ff" value="${J.from}" title="С даты">
         <input class="input" type="date" id="fto" value="${J.to}" title="По дату">
       </div>
@@ -614,7 +684,7 @@
       rows.bind($('#ops'));
     };
     const set = (k) => (e) => { J[k] = e.target.value; clearTimeout(timer); timer = setTimeout(load, k === 'q' ? 300 : 0); };
-    $('#fq').oninput = set('q'); $('#fs').onchange = set('shop_id'); $('#ft').onchange = set('type'); $('#ff').onchange = set('from'); $('#fto').onchange = set('to');
+    $('#fq').oninput = set('q'); $('#fs').onchange = set('shop_id'); $('#ft').onchange = set('type'); $('#fu').onchange = set('user_id'); $('#ff').onchange = set('from'); $('#fto').onchange = set('to');
     $('#csv').onclick = async () => {
       if (!last) return;
       let all = last;
@@ -872,7 +942,7 @@
   async function shopView(id) {
     const v = shell('shops'); loading(v);
     const load = async () => {
-      const [s, ops, photos, inv] = await Promise.all([api('/shops/' + id), api('/operations?limit=1000&shop_id=' + id), api(`/shops/${id}/photos`), api(`/shops/${id}/invoices`)]);
+      const [s, ops, photos, inv, acts] = await Promise.all([api('/shops/' + id), api('/operations?limit=1000&shop_id=' + id), api(`/shops/${id}/photos`), api(`/shops/${id}/invoices`), api(`/activity?shop_id=${id}&limit=8`)]);
       const invList = inv.photos.map((p) => ({ ...p, fullUrl: (p.src === 'op' ? '/op-photos/' : '/photos/') + p.id,
         cap: `${p.src === 'op' ? (TYPES[p.op_type]?.name || 'Запись') : 'Накладная'} · ${ddmm(p.src === 'op' ? p.op_date : p.created_at)}` }));
       if (!v.isConnected) return;
@@ -916,7 +986,10 @@
           <div class="inv-grid">${invList.map((p, i) => `<button type="button" class="inv" data-inv="${i}"><img src="${p.thumb}" alt="Накладная" loading="lazy"><span>${esc(p.cap)}</span></button>`).join('')}
             <button type="button" class="inv inv-add" id="invAdd">${I.camera}<span>Добавить фото накладной</span></button></div>
           <div class="muted inv-hint">Здесь собраны накладные магазина и накладные из его записей. Убрать фото: «Изменить» у магазина или у записи.</div>
-        </div>`;
+        </div>
+        <div class="card act-card"><div class="card-head"><h3>Кто что делал</h3><a href="#/activity?shop=${s.id}" class="muted">Вся история →</a></div>
+          <div class="act-list" id="shopActs">${activityHtml(acts)}</div></div>`;
+      bindActivity($('#shopActs', v), acts);
       $$('[data-inv]', v).forEach((b) => (b.onclick = () => lightbox(invList, +b.dataset.inv)));
       $('#invAdd', v).onclick = async () => {
         const files = await pickFiles(true);
@@ -1058,8 +1131,12 @@
 
   function moreView() {
     const v = shell('more');
-    v.innerHTML = `<div class="page-head"><div><h1>Ещё</h1><div class="sub">Вы вошли как <b>${esc(S.user)}</b></div></div></div>
+    const me = S.users[S.uid] || {};
+    v.innerHTML = `<div class="page-head"><div><h1>Ещё</h1></div></div>
+      <a href="#/profile" class="card me-card">${uAva(S.uid, S.user, 'lg')}<div><b>${esc(S.user)}</b><span>${esc(me.phone || 'Номер не указан')}</span><small>Мой профиль — фото, имя, телефон</small></div><span class="chev">${I.chev}</span></a>
       <div class="card more-list">
+        <a href="#/people">${I.user}Сотрудники<span class="chev">${I.chev.replace('<svg', '<svg style="width:18px;height:18px;color:var(--faint)"')}</span></a>
+        <a href="#/activity">${I.list}История действий — кто, что и когда<span class="chev">${I.chev.replace('<svg', '<svg style="width:18px;height:18px;color:var(--faint)"')}</span></a>
         <a href="#/report">${I.chart}Отчёт по магазинам и товарам<span class="chev">${I.chev.replace('<svg', '<svg style="width:18px;height:18px;color:var(--faint)"')}</span></a>
         <a href="#/products">${I.tag}Товары и цены<span class="chev">${I.chev.replace('<svg', '<svg style="width:18px;height:18px;color:var(--faint)"')}</span></a>
         <a href="/instrukciya.pdf" target="_blank" rel="noopener">${I.note}Инструкция (PDF)<span class="chev">${I.chev.replace('<svg', '<svg style="width:18px;height:18px;color:var(--faint)"')}</span></a>
@@ -1067,6 +1144,112 @@
         <a href="javascript:void 0" id="lo" style="color:var(--red)">${I.out.replace('<svg', '<svg style="color:var(--red)"')}Выйти</a>
       </div>`;
     $('#lo').onclick = logout;
+  }
+
+  // ---------- профиль ----------
+  function userStatsHtml(u) {
+    return `<div class="kpis k4 ustats">
+      <div class="card kpi c-delivery"><div class="lbl"><i></i>Отгрузок</div><div class="val">${fmt(u.deliveries)}</div><div class="hint">на ${money(u.delivered)}</div></div>
+      <div class="card kpi c-payment"><div class="lbl"><i></i>Принял(а) оплат</div><div class="val">${fmt(u.payments)}</div><div class="hint">на ${money(u.collected)}</div></div>
+      <div class="card kpi c-return"><div class="lbl"><i></i>Возвратов</div><div class="val">${fmt(u.returns)}</div><div class="hint">оформлено</div></div>
+      <div class="card kpi"><div class="lbl"><i style="background:#a855f7"></i>Последнее действие</div><div class="val" style="font-size:17px">${u.last_action ? esc(tsLocal(u.last_action)) : '—'}</div><div class="hint">был(а) на сайте: ${u.last_seen ? esc(tsLocal(u.last_seen)) : '—'}</div></div>
+    </div>`;
+  }
+  async function profileView() {
+    const v = shell('more'); loading(v);
+    const me = await api('/me'); alive(v);
+    v.innerHTML = `
+      <a class="back" href="#/more">${I.back}Ещё</a>
+      <div class="page-head"><div><h1>Мой профиль</h1><div class="sub">Это видят все: под вашим именем сохраняются отгрузки, возвраты и оплаты</div></div></div>
+      <div class="card card-pad prof">
+        <div class="prof-photo">
+          <button type="button" class="prof-ava" id="pAva">${me.thumb ? `<img src="${me.thumb}" alt="">` : `<span style="background:${shopColor(me.id + 3)}">${esc(initials(me.name))}</span>`}<i>${I.camera}</i></button>
+          <div class="row-wrap" style="justify-content:center;gap:8px"><button class="btn btn-sm" id="pPick">${I.camera} ${me.thumb ? 'Сменить фото' : 'Загрузить фото'}</button>${me.thumb ? `<button class="btn btn-sm btn-danger" id="pDel">${I.trash}</button>` : ''}</div>
+        </div>
+        <form id="pf2" class="form-grid prof-form">
+          <label class="field full"><span>Имя *</span><input class="input" name="name" value="${esc(me.name)}" maxlength="60" required></label>
+          <label class="field full"><span>Номер телефона</span><input class="input" name="phone" value="${esc(me.phone)}" inputmode="tel" placeholder="+998 __ ___ __ __" maxlength="40"></label>
+          <div class="full muted" style="font-size:12.5px">Входите на сайт под этим же именем — тогда все ваши действия будут в одном профиле. Если поменяете имя здесь, оно обновится и во всех ваших прошлых записях.</div>
+          <div class="full"><button class="btn btn-primary" id="pSave">Сохранить</button></div>
+        </form>
+      </div>
+      ${userStatsHtml(me)}
+      <div class="card act-card"><div class="card-head"><h3>Мои действия</h3></div><div id="myActs"><div class="skeleton" style="height:120px;margin:0 20px 20px"></div></div></div>`;
+    const upload = async () => {
+      const [f] = await pickFiles(false); if (!f) return;
+      const b = $('#pPick'); b.disabled = true; b.textContent = 'Загрузка…';
+      try { const p = await preparePhoto(f, true); await api('/me/photo', { method: 'POST', body: { icon: p.icon, thumb: p.thumb } }); toast('Фото профиля обновлено'); S.usersAt = 0; route(); }
+      catch (e) { toast(e.message, 'err'); b.disabled = false; b.textContent = 'Загрузить фото'; }
+    };
+    $('#pPick').onclick = upload;
+    $('#pAva').onclick = () => (me.thumb ? lightbox([{ thumb: me.thumb, full: me.thumb }]) : upload());
+    if ($('#pDel')) $('#pDel').onclick = async () => { if (!(await confirmBox('Удалить фото профиля?'))) return; await api('/me/photo', { method: 'DELETE' }); toast('Фото удалено'); S.usersAt = 0; route(); };
+    $('#pf2').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData($('#pf2')));
+      if (!String(fd.name || '').trim()) { toast('Укажите имя', 'err'); return; }
+      const b = $('#pSave'); b.disabled = true;
+      try {
+        const r = await api('/me', { method: 'PUT', body: fd });
+        S.user = r.name; S.token = r.token; localStorage.setItem('ss_user', r.name); localStorage.setItem('ss_token', r.token);
+        toast('Профиль сохранён'); S.usersAt = 0; route();
+      } catch (err) { toast(err.message, 'err'); b.disabled = false; }
+    };
+    activityFeed($('#myActs'), '&user_id=' + me.id, { showUser: false }).catch((e) => toast(e.message, 'err'));
+  }
+
+  async function peopleView() {
+    const v = shell(window.innerWidth > 920 ? 'people' : 'more'); loading(v);
+    await loadUsers(true); alive(v);
+    const list = S.usersList.slice().sort((a, b) => String(b.last_action || '').localeCompare(String(a.last_action || '')));
+    v.innerHTML = `
+      <a class="back" href="#/more">${I.back}Ещё</a>
+      <div class="page-head"><div><h1>Сотрудники</h1><div class="sub">${list.length} чел. · профиль появляется при первом входе на сайт</div></div>
+        <a href="#/activity" class="btn">${I.list} История действий</a></div>
+      <div class="people">${list.map((u) => `<a href="#/user/${u.id}" class="card person">
+        <div class="hd">${uAva(u.id, u.name, 'lg')}<div style="min-width:0"><b>${esc(u.name)}${u.id === S.uid ? ' <span class="badge b-payment">это вы</span>' : ''}</b><span>${esc(u.phone || 'номер не указан')}</span></div></div>
+        <div class="nums"><div><small>Отгрузок</small><b>${fmt(u.deliveries)}</b><em>${short(u.delivered)}</em></div><div><small>Принял(а) оплат</small><b>${fmt(u.payments)}</b><em>${short(u.collected)}</em></div></div>
+        <div class="muted" style="font-size:12.5px">Последнее действие: ${u.last_action ? esc(tsLocal(u.last_action)) : 'нет'}</div></a>`).join('')}</div>`;
+  }
+
+  async function userView(id) {
+    const v = shell('more'); loading(v);
+    if (Number(id) === S.uid) { location.hash = '#/profile'; return; }
+    const [u] = await Promise.all([api('/users/' + Number(id)), loadUsers()]); alive(v);
+    v.innerHTML = `
+      <a class="back" href="#/people">${I.back}Сотрудники</a>
+      <div class="page-head"><div class="row" style="gap:14px"><button type="button" class="prof-ava sm" id="uAva">${u.thumb ? `<img src="${u.thumb}" alt="">` : `<span style="background:${shopColor(u.id + 3)}">${esc(initials(u.name))}</span>`}</button>
+        <div><h1>${esc(u.name)}</h1><div class="sub">${u.phone ? `<a href="tel:${esc(u.phone)}" style="color:var(--accent);font-weight:700">${I.phone} ${esc(u.phone)}</a>` : 'Номер не указан'}</div></div></div>
+        <a class="btn" href="#/journal" id="uJ">${I.list} Его записи в журнале</a></div>
+      ${userStatsHtml(u)}
+      <div class="card act-card"><div class="card-head"><h3>Действия</h3></div><div id="uActs"><div class="skeleton" style="height:120px;margin:0 20px 20px"></div></div></div>`;
+    if (u.thumb) $('#uAva').onclick = () => lightbox([{ thumb: u.thumb, full: u.thumb }]);
+    $('#uJ').onclick = () => { Object.assign(J, { shop_id: '', type: '', from: '', to: '', q: '', user_id: String(u.id) }); };
+    activityFeed($('#uActs'), '&user_id=' + u.id, { showUser: false }).catch((e) => toast(e.message, 'err'));
+  }
+
+  async function activityView(params) {
+    const v = shell(window.innerWidth > 920 ? 'activity' : 'more'); loading(v);
+    await Promise.all([loadUsers(), loadShops()]); alive(v);
+    const shop = params.shop ? S.shops.find((x) => x.id == params.shop) : null;
+    v.innerHTML = `
+      <a class="back" href="${shop ? '#/shop/' + shop.id : '#/more'}">${I.back}${shop ? esc(shop.name) : 'Ещё'}</a>
+      <div class="page-head"><div><h1>История действий</h1><div class="sub">${shop ? 'Магазин «' + esc(shop.name) + '» · ' : ''}кто, что и когда сделал на сайте</div></div></div>
+      <div class="row-wrap" style="margin-bottom:14px">
+        <select class="input" id="aUser" style="max-width:260px"><option value="">Все сотрудники</option>${S.usersList.map((u) => `<option value="${u.id}" ${params.user == u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>
+        <label class="row" style="font-weight:600;font-size:14px;gap:8px"><input type="checkbox" id="aLogin" ${params.logins ? 'checked' : ''} style="width:18px;height:18px"> Показывать входы</label>
+      </div>
+      <div class="card act-card" id="aFeed"><div class="skeleton" style="height:200px;margin:20px"></div></div>`;
+    const go = () => {
+      const qs = new URLSearchParams();
+      if (shop) qs.set('shop', shop.id);
+      if ($('#aUser').value) qs.set('user', $('#aUser').value);
+      if ($('#aLogin').checked) qs.set('logins', '1');
+      location.hash = '#/activity' + (qs.toString() ? '?' + qs : '');
+    };
+    $('#aUser').onchange = go; $('#aLogin').onchange = go;
+    const query = (shop ? '&shop_id=' + shop.id : '') + (params.user ? '&user_id=' + Number(params.user) : '') + (params.logins ? '' : '&no_login=1');
+    await activityFeed($('#aFeed'), query, { showUser: true });
   }
 
   // ---------- router ----------
@@ -1081,6 +1264,8 @@
     $$('.chart-tip').forEach((t) => t.remove());
     window.scrollTo(0, 0);
     try {
+      try { await loadUsers(); } catch (e) { if (!S.token) return; } // аватары и имена сотрудников
+      if (rid !== RID) return;
       if (path === '/' || path === '') await dashboardView();
       else if (path === '/new') await opView(params);
       else if (path === '/journal') await journalView();
@@ -1089,6 +1274,10 @@
       else if (path === '/products') await productsView();
       else if (path === '/report') await reportView();
       else if (path === '/more') moreView();
+      else if (path === '/profile') await profileView();
+      else if (path === '/people') await peopleView();
+      else if (path.startsWith('/user/')) await userView(path.split('/')[2]);
+      else if (path === '/activity') await activityView(params);
       else location.hash = '#/';
     } catch (e) {
       if (rid !== RID || e instanceof Stale) return; // пользователь уже ушёл на другую страницу
