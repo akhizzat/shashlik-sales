@@ -45,7 +45,7 @@
   };
   const SHOP_COLORS = ['#ea580c', '#0891b2', '#7c3aed', '#16a34a', '#db2777', '#ca8a04', '#2563eb', '#dc2626', '#0d9488', '#9333ea'];
   const shopColor = (id) => SHOP_COLORS[(id || 0) % SHOP_COLORS.length];
-  const initials = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+  const initials = (n) => (String(n || '').match(/[\p{L}\p{N}]+/gu) || ['?']).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
   const I = {
     home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -71,6 +71,7 @@
     dl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>',
   };
   const LOGO = '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" style="width:58%;height:58%"><path d="M4 20 20 4"/><rect x="5.5" y="11.5" width="5" height="5" rx="1.6" transform="rotate(45 8 14)" fill="#fff" stroke="none"/><rect x="9.5" y="7.5" width="5" height="5" rx="1.6" transform="rotate(45 12 10)" fill="#fde68a" stroke="none"/><rect x="13.5" y="3.5" width="5" height="5" rx="1.6" transform="rotate(45 16 6)" fill="#fff" stroke="none"/></svg>';
+  const goBack = () => (history.length > 1 && document.referrer !== undefined && sessionStorage.getItem('ss_nav') ? history.back() : (location.hash = '#/'));
   const typeIcon = (t) => (t === 'delivery' ? I.truck : t === 'return' ? I.ret : I.cash);
 
   // ---------- state & api ----------
@@ -332,7 +333,7 @@
 
     v.innerHTML = `
       <div class="op-page">
-      <a class="back" onclick="history.back()">${I.back}Назад</a>
+      <a class="back" id="goBack">${I.back}Назад</a>
       <div class="page-head"><div><h1>${op ? 'Изменить запись' : 'Новая запись'}</h1><div class="sub">${op ? `#${op.id} · создал(а) ${esc(op.created_by || '—')}` : 'Отгрузка товара, возврат или оплата от магазина'}</div></div></div>
       <div class="op-form">
         <div class="stack">
@@ -367,6 +368,7 @@
       <div class="mobile-total"><div class="tt"><small id="mSumTitle"></small><b id="mTotal">0</b></div><button class="btn btn-primary btn-lg" id="mSave" style="min-width:140px">Сохранить</button></div>
       </div>`;
 
+    $('#goBack').onclick = goBack;
     const goods = $('#goods'), payEl = $('#payment');
     const renderGoods = () => {
       goods.innerHTML = `<div class="card card-pad"><div class="row" style="margin-bottom:14px"><h3 style="font-size:16px">Товары</h3><span class="spacer"></span><span class="muted" style="font-size:13px">цену можно изменить</span></div>
@@ -467,14 +469,14 @@
         else await api('/operations', { method: 'POST', body });
         localStorage.setItem('ss_lasttype', st.type);
         toast(op ? 'Изменения сохранены' : `${TYPES[st.type].name} сохранена: ${money(total())}`);
-        if (op) history.back();
+        if (op) goBack();
         else location.hash = '#/journal';
       } catch (e) { toast(e.message, 'err'); $$('#save,#mSave').forEach((b) => (b.disabled = false)); }
     };
     $('#save').onclick = save; $('#mSave').onclick = save;
     const del = async () => {
       if (!(await confirmBox(`Удалить запись «${TYPES[op.type].name}» на ${money(op.amount)}?`))) return;
-      await api('/operations/' + op.id, { method: 'DELETE' }); toast('Запись удалена'); history.back();
+      await api('/operations/' + op.id, { method: 'DELETE' }); toast('Запись удалена'); goBack();
     };
     if (op) { $('#del').onclick = del; $('#delM').onclick = del; }
     showShopDebt();
@@ -652,7 +654,7 @@
         <div class="page-head">
           <div class="row" style="gap:14px"><div class="shop-ava" style="background:${shopColor(s.id)};width:54px;height:54px;font-size:20px;border-radius:16px">${esc(initials(s.name))}</div>
             <div><h1>${esc(s.name)}</h1><div class="sub">${esc(s.address || 'Адрес не указан')}</div></div></div>
-          <div class="row-wrap"><button class="btn" id="edit">${I.edit} Изменить</button>
+          <div class="row-wrap shop-actions"><button class="btn" id="edit">${I.edit} Изменить</button>
             <a class="btn" href="#/new?type=payment&shop=${s.id}">${I.cash} Оплата</a>
             <a class="btn btn-primary" href="#/new?type=delivery&shop=${s.id}">${I.truck} Отгрузка</a></div>
         </div>
@@ -746,8 +748,9 @@
     $$('#rper button').forEach((b) => (b.onclick = () => { R.period = b.dataset.p; if (b.dataset.p === 'custom' && !R.from) { R.from = rng.from || addDays(today(), -30); R.to = rng.to || today(); } reportView(); }));
     const onDate = () => { R.from = $('#rf').value; R.to = $('#rt').value; reportView(); };
     $('#rf').onchange = onDate; $('#rt').onchange = onDate;
-    const data = await api(`/report?from=${rng.from || ''}&to=${rng.to || ''}`);
-    const prodNames = [...new Set(data.rows.map((r) => r.product_name))];
+    const [data] = await Promise.all([api(`/report?from=${rng.from || ''}&to=${rng.to || ''}`), loadProducts()]);
+    const order = (n) => { const i = S.products.findIndex((p) => p.name === n); return i < 0 ? 999 : i; };
+    const prodNames = [...new Set(data.rows.map((r) => r.product_name))].sort((a, b) => order(a) - order(b));
     const shops = {};
     data.rows.forEach((r) => { (shops[r.shop_id] ||= { name: r.shop_name, cells: {}, qty: 0, sum: 0, paid: 0 }); shops[r.shop_id].cells[r.product_name] = r; shops[r.shop_id].qty += +r.qty; shops[r.shop_id].sum += +r.sum; });
     data.payments.forEach((p) => { if (shops[p.shop_id]) shops[p.shop_id].paid = +p.paid; });
@@ -758,7 +761,11 @@
     const allPaid = data.payments.reduce((s, p) => s + +p.paid, 0);
     $('#rbody').innerHTML = list.length ? `
       <div class="card totals-bar"><div>Магазинов<b>${list.length}</b></div><div>Продано порций<b>${fmt(gt.qty, 2)}</b></div><div>На сумму<b style="color:var(--accent)">${money(gt.sum)}</b></div><div>Получено оплат<b style="color:var(--green)">${money(allPaid)}</b></div></div>
-      <div class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th>Магазин</th>${prodNames.map((n) => `<th class="r">${esc(n)}</th>`).join('')}<th class="r">Всего шт</th><th class="r">Сумма</th><th class="r">Оплачено</th></tr></thead><tbody>
+      <div class="report-cards">${list.map(([id, s]) => `<div class="card rc" data-shop="${id}">
+        <div class="hd"><b>${esc(s.name)}</b><span>${money(s.sum)}</span></div>
+        ${prodNames.filter((n) => s.cells[n] && +s.cells[n].qty).map((n) => `<div class="it"><span>${esc(n)}</span><b>${fmt(s.cells[n].qty, 2)} шт</b></div>`).join('')}
+        <div class="ft"><span>Всего ${fmt(s.qty, 2)} шт</span><span style="color:var(--green)">оплачено ${money(s.paid)}</span></div></div>`).join('')}</div>
+      <div class="card report-table"><div class="table-wrap"><table class="tbl"><thead><tr><th>Магазин</th>${prodNames.map((n) => `<th class="r">${esc(n)}</th>`).join('')}<th class="r">Всего шт</th><th class="r">Сумма</th><th class="r">Оплачено</th></tr></thead><tbody>
         ${list.map(([id, s]) => `<tr class="click" data-shop="${id}"><td><b>${esc(s.name)}</b></td>${prodNames.map((n) => `<td class="r">${s.cells[n] && +s.cells[n].qty ? fmt(s.cells[n].qty, 2) : '<span class="faint">—</span>'}</td>`).join('')}
           <td class="r"><b>${fmt(s.qty, 2)}</b></td><td class="r"><b>${fmt(s.sum)}</b></td><td class="r" style="color:var(--green)">${fmt(s.paid)}</td></tr>`).join('')}
       </tbody><tfoot><tr><td>Итого</td>${prodNames.map((n) => `<td class="r">${fmt(colTot[n].qty, 2)}</td>`).join('')}<td class="r">${fmt(gt.qty, 2)}</td><td class="r">${fmt(gt.sum)}</td><td class="r">${fmt(gt.paid)}</td></tr>
@@ -811,6 +818,6 @@
       if (S.token) { toast(e.message, 'err'); const v = $('#view'); if (v) v.innerHTML = `<div class="card empty"><div class="ico">⚠️</div><b>Не удалось загрузить</b>${esc(e.message)}<br><br><button class="btn" onclick="location.reload()">Обновить</button></div>`; }
     }
   }
-  window.addEventListener('hashchange', route);
+  window.addEventListener('hashchange', () => { sessionStorage.setItem('ss_nav', '1'); route(); });
   route();
 })();

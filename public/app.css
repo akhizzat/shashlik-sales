@@ -375,3 +375,37 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .kpis.k4 .kpi.hl { grid-column: auto; }
 .tbl td:first-child { min-width: 140px; }
 @media (max-width: 920px) { #sq { max-width: none !important; flex-basis: 100%; } }
+
+/* ---------- мобильные исправления ---------- */
+.grid > *, .filters > *, .form-grid > *, .kpis > * { min-width: 0; }
+.chart svg { width: 100%; height: auto; }
+.detail-items { overflow-x: auto; }
+.detail-items .tbl td:first-child { min-width: 0; }
+.report-cards { display: none; }
+.rc { padding: 14px 16px; }
+.rc + .rc { margin-top: 10px; }
+.rc .hd { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; margin-bottom: 8px; }
+.rc .hd b { font-size: 15.5px; line-height: 1.25; }
+.rc .hd span { font-weight: 800; white-space: nowrap; }
+.rc .it { display: flex; justify-content: space-between; font-size: 14px; padding: 5px 0; border-top: 1px dashed var(--line); }
+.rc .it span:first-child { color: var(--muted); }
+.rc .ft { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; padding-top: 8px; margin-top: 4px; border-top: 1px solid var(--line); }
+@media (max-width: 920px) {
+  input, select, textarea, .input, .prod .pr input, .stepper input { font-size: 16px !important; }
+  .prod .pr input { width: 100px; }
+  #sq { flex: 1 1 100% !important; max-width: none !important; }
+  #per, #rper { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+  #per::-webkit-scrollbar, #rper::-webkit-scrollbar { display: none; }
+  #per button, #rper button { flex-shrink: 0; }
+  .page-head > div:first-child { min-width: 0; }
+  .shop-actions { display: grid !important; grid-template-columns: 1fr 1fr 1fr; width: 100%; gap: 8px; }
+  .shop-actions .btn { padding: 10px 6px; font-size: 13px; }
+  .report-table { display: none; }
+  .report-cards { display: block; }
+  .modal-foot .btn { flex: 1; }
+  .modal-foot .spacer { display: none; }
+}
+@media (max-width: 920px) {
+  .input.pay-amount { font-size: 28px !important; }
+  .input.pin-input { font-size: 22px !important; }
+}
