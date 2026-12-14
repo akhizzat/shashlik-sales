@@ -88,6 +88,14 @@ app.put('/api/products/:id', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+app.delete('/api/products/:id', wrap(async (req, res) => {
+  const id = intId(req.params.id);
+  const [{ c }] = await q('SELECT COUNT(*)::int c FROM operation_items WHERE product_id=$1', [id]);
+  if (c) throw bad('Товар уже есть в записях — его можно только скрыть (снять галочку «Активен»)');
+  await q('DELETE FROM products WHERE id=$1', [id]);
+  res.json({ ok: true });
+}));
+
 // ---------- shops ----------
 const BAL_SQL = `
   SELECT s.*,
@@ -130,6 +138,14 @@ app.put('/api/shops/:id', wrap(async (req, res) => {
   const b = req.body || {};
   await q('UPDATE shops SET name=$1, address=$2, phone=$3, contact=$4, note=$5, active=$6 WHERE id=$7',
     [...shopFields(b), !(b.active === false || b.active === 0), intId(req.params.id)]);
+  res.json({ ok: true });
+}));
+
+app.delete('/api/shops/:id', wrap(async (req, res) => {
+  const id = intId(req.params.id);
+  const [{ c }] = await q('SELECT COUNT(*)::int c FROM operations WHERE shop_id=$1', [id]);
+  if (c) throw bad('У магазина есть записи — сначала удалите их или переведите магазин в архив');
+  await q('DELETE FROM shops WHERE id=$1', [id]);
   res.json({ ok: true });
 }));
 

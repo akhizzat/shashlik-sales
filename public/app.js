@@ -586,8 +586,13 @@
         <label class="field full"><span>Заметка</span><textarea class="input" name="note">${esc(s.note)}</textarea></label>
         ${shop ? `<label class="row full" style="font-weight:600"><input type="checkbox" name="active" ${s.active ? 'checked' : ''} style="width:18px;height:18px"> Активный (показывать при вводе)</label>` : ''}
       </form>`,
-      foot: `<button class="btn" data-close>Отмена</button><button class="btn btn-primary" id="sfs">Сохранить</button>`,
+      foot: `${shop ? `<button class="btn btn-danger" id="sfd">${I.trash} Удалить</button><span class="spacer"></span>` : ''}<button class="btn" data-close>Отмена</button><button class="btn btn-primary" id="sfs">Сохранить</button>`,
       onMount: (el, close) => {
+        if (shop) $('#sfd', el).onclick = async () => {
+          close();
+          if (!(await confirmBox(`Удалить магазин «${esc(shop.name)}»?`))) return;
+          try { await api('/shops/' + shop.id, { method: 'DELETE' }); toast('Магазин удалён'); location.hash = '#/shops'; } catch (err) { toast(err.message, 'err'); }
+        };
         const submit = async (e) => {
           e && e.preventDefault();
           const fd = Object.fromEntries(new FormData($('#sf', el)));
@@ -702,8 +707,13 @@
         <label class="field"><span>Единица</span><input class="input" name="unit" value="${esc(p?.unit || 'порция')}"></label>
         ${p ? `<label class="row full" style="font-weight:600"><input type="checkbox" name="active" ${p.active ? 'checked' : ''} style="width:18px;height:18px"> Активен (показывать при вводе)</label>` : ''}
       </form>`,
-      foot: `<button class="btn" data-close>Отмена</button><button class="btn btn-primary" id="pfs">Сохранить</button>`,
+      foot: `${p ? `<button class="btn btn-danger" id="pfd">${I.trash} Удалить</button><span class="spacer"></span>` : ''}<button class="btn" data-close>Отмена</button><button class="btn btn-primary" id="pfs">Сохранить</button>`,
       onMount: (el, close) => {
+        if (p) $('#pfd', el).onclick = async () => {
+          close();
+          if (!(await confirmBox(`Удалить товар «${esc(p.name)}»?`))) return;
+          try { await api('/products/' + p.id, { method: 'DELETE' }); toast('Товар удалён'); await loadProducts(); render(); } catch (err) { toast(err.message, 'err'); }
+        };
         const submit = async (e) => {
           e && e.preventDefault();
           const fd = Object.fromEntries(new FormData($('#pf', el)));
