@@ -371,7 +371,8 @@
     $('#goBack').onclick = goBack;
     const goods = $('#goods'), payEl = $('#payment');
     const renderGoods = () => {
-      goods.innerHTML = `<div class="card card-pad"><div class="row" style="margin-bottom:14px"><h3 style="font-size:16px">Товары</h3><span class="spacer"></span><span class="muted" style="font-size:13px">цену можно изменить</span></div>
+      goods.innerHTML = `<div class="card card-pad"><div class="row" style="margin-bottom:14px"><h3 style="font-size:16px">Товары</h3><span class="spacer"></span><button type="button" class="btn btn-sm" id="addProd">${I.plus} Новый товар</button></div>
+        <div class="muted" style="font-size:12.5px;margin:-8px 0 12px">Цену можно изменить прямо в карточке товара</div>
         <div class="prod-grid">${prods.map((p) => `
           <div class="prod ${st.qty[p.id] > 0 ? 'on' : ''}" data-id="${p.id}">
             <div class="info"><div class="nm">${esc(p.name)}</div><div class="pr"><input type="text" inputmode="numeric" class="pin" value="${fmt(st.price[p.id])}"> сум</div></div>
@@ -381,6 +382,13 @@
           ${st.extra.map((x, i) => `<div class="prod on"><div class="info"><div class="nm">${esc(x.product_name)}</div><div class="pr">${fmt(x.price)} сум · ${fmt(x.qty, 2)} шт (архив)</div></div></div>`).join('')}
         </div>
         ${prods.length ? '' : '<div class="empty">Нет товаров. Добавьте в разделе «Товары и цены».</div>'}</div>`;
+      $('#addProd').onclick = () => productModal(null, (id) => {
+        const np = S.products.find((x) => x.id === id);
+        if (!np) return;
+        prods.push(np); st.price[np.id] = np.price; st.qty[np.id] = 1;
+        renderGoods(); update();
+        const el = $(`.prod[data-id="${np.id}"]`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
       $$('.prod[data-id]', goods).forEach((el) => {
         const id = el.dataset.id; const q = $('.q', el); const pi = $('.pin', el);
         const setQ = (val) => {
@@ -687,6 +695,45 @@
   }
 
   // ---------- products ----------
+  // окно «новый / изменить товар»; onDone(id) вызывается после сохранения или удаления
+  function productModal(p, onDone) {
+    modal({
+      title: p ? 'Изменить товар' : 'Новый товар',
+      body: `<form id="pf" class="form-grid">
+        <label class="field full"><span>Название *</span><input class="input" name="name" value="${esc(p?.name)}" required placeholder="Например, Куриные крылышки"></label>
+        <label class="field"><span>Цена за 1 порцию, сум *</span><input class="input" name="price" inputmode="numeric" value="${p ? fmt(p.price) : ''}" required placeholder="0"></label>
+        <label class="field"><span>Единица</span><input class="input" name="unit" value="${esc(p?.unit || 'порция')}"></label>
+        ${p ? `<label class="row full" style="font-weight:600"><input type="checkbox" name="active" ${p.active ? 'checked' : ''} style="width:18px;height:18px"> Активен (показывать при вводе)</label>`
+            : '<p class="muted full" style="margin:0;font-size:13px">Товар сразу появится в форме записи у всех сотрудников.</p>'}
+      </form>`,
+      foot: `${p ? `<button class="btn btn-danger" id="pfd">${I.trash} Удалить</button><span class="spacer"></span>` : ''}<button class="btn" data-close>Отмена</button><button class="btn btn-primary" id="pfs">${p ? 'Сохранить' : 'Добавить товар'}</button>`,
+      onMount: (el, close) => {
+        const pr = $('input[name=price]', el);
+        pr.oninput = () => { const raw = pr.value.replace(/\D/g, ''); pr.value = raw ? fmt(Number(raw)) : ''; };
+        if (p) $('#pfd', el).onclick = async () => {
+          close();
+          if (!(await confirmBox(`Удалить товар «${esc(p.name)}»?`))) return;
+          try { await api('/products/' + p.id, { method: 'DELETE' }); toast('Товар удалён'); await loadProducts(); onDone && onDone(); } catch (err) { toast(err.message, 'err'); }
+        };
+        const submit = async (e) => {
+          e && e.preventDefault();
+          const fd = Object.fromEntries(new FormData($('#pf', el)));
+          fd.name = String(fd.name || '').trim();
+          fd.price = Number(String(fd.price).replace(/\D/g, ''));
+          if (!fd.name) { toast('Укажите название товара', 'err'); $('input[name=name]', el).focus(); return; }
+          if (!(fd.price > 0)) { toast('Укажите цену', 'err'); pr.focus(); return; }
+          if (!p && S.products.some((x) => x.name.toLowerCase() === fd.name.toLowerCase())) { toast('Такой товар уже есть', 'err'); return; }
+          if (p) fd.active = !!fd.active;
+          try {
+            const r = p ? await api('/products/' + p.id, { method: 'PUT', body: fd }) : await api('/products', { method: 'POST', body: fd });
+            close(); toast(p ? 'Сохранено' : `Товар «${fd.name}» добавлен`); await loadProducts(); onDone && onDone(p ? p.id : r.id);
+          } catch (err) { toast(err.message, 'err'); }
+        };
+        $('#pf', el).onsubmit = submit; $('#pfs', el).onclick = submit;
+      },
+    });
+  }
+
   async function productsView() {
     const v = shell('products'); loading(v);
     await loadProducts();
@@ -698,37 +745,9 @@
           ${S.products.map((p) => `<tr class="click ${p.active ? '' : 'inactive'}" data-id="${p.id}"><td><b>${esc(p.name)}</b></td><td class="r"><b>${fmt(p.price)}</b></td><td class="muted hide-m">${esc(p.unit)}</td>
             <td class="r">${p.active ? '<span class="badge b-payment">активен</span>' : '<span class="badge" style="background:#eee">скрыт</span>'}</td><td class="r" style="width:40px;color:var(--faint)">${I.chev.replace('<svg', '<svg style="width:18px;height:18px"')}</td></tr>`).join('')}
         </tbody></table></div></div>`;
-      $('#addp').onclick = () => productModal(null);
-      $$('tr[data-id]', v).forEach((tr) => (tr.onclick = () => productModal(S.products.find((p) => p.id == tr.dataset.id))));
+      $('#addp').onclick = () => productModal(null, render);
+      $$('tr[data-id]', v).forEach((tr) => (tr.onclick = () => productModal(S.products.find((p) => p.id == tr.dataset.id), render)));
     };
-    const productModal = (p) => modal({
-      title: p ? 'Изменить товар' : 'Новый товар',
-      body: `<form id="pf" class="form-grid">
-        <label class="field full"><span>Название *</span><input class="input" name="name" value="${esc(p?.name)}" required></label>
-        <label class="field"><span>Цена, сум *</span><input class="input" name="price" inputmode="numeric" value="${p ? p.price : ''}" required></label>
-        <label class="field"><span>Единица</span><input class="input" name="unit" value="${esc(p?.unit || 'порция')}"></label>
-        ${p ? `<label class="row full" style="font-weight:600"><input type="checkbox" name="active" ${p.active ? 'checked' : ''} style="width:18px;height:18px"> Активен (показывать при вводе)</label>` : ''}
-      </form>`,
-      foot: `${p ? `<button class="btn btn-danger" id="pfd">${I.trash} Удалить</button><span class="spacer"></span>` : ''}<button class="btn" data-close>Отмена</button><button class="btn btn-primary" id="pfs">Сохранить</button>`,
-      onMount: (el, close) => {
-        if (p) $('#pfd', el).onclick = async () => {
-          close();
-          if (!(await confirmBox(`Удалить товар «${esc(p.name)}»?`))) return;
-          try { await api('/products/' + p.id, { method: 'DELETE' }); toast('Товар удалён'); await loadProducts(); render(); } catch (err) { toast(err.message, 'err'); }
-        };
-        const submit = async (e) => {
-          e && e.preventDefault();
-          const fd = Object.fromEntries(new FormData($('#pf', el)));
-          fd.price = Number(String(fd.price).replace(/[^\d.,]/g, '').replace(',', '.'));
-          if (p) fd.active = !!fd.active;
-          try {
-            if (p) await api('/products/' + p.id, { method: 'PUT', body: fd }); else await api('/products', { method: 'POST', body: fd });
-            close(); toast('Сохранено'); await loadProducts(); render();
-          } catch (err) { toast(err.message, 'err'); }
-        };
-        $('#pf', el).onsubmit = submit; $('#pfs', el).onclick = submit;
-      },
-    });
     render();
   }
 
