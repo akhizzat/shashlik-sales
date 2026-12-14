@@ -1,4 +1,6 @@
-node_modules/
-.env
-*.log
 *.docx
+*.log
+.env
+.tunnel/
+bin/
+node_modules/

@@ -65,6 +65,7 @@
     trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>',
     dl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>',
   };
+  const LOGO = '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" style="width:58%;height:58%"><path d="M4 20 20 4"/><rect x="5.5" y="11.5" width="5" height="5" rx="1.6" transform="rotate(45 8 14)" fill="#fff" stroke="none"/><rect x="9.5" y="7.5" width="5" height="5" rx="1.6" transform="rotate(45 12 10)" fill="#fde68a" stroke="none"/><rect x="13.5" y="3.5" width="5" height="5" rx="1.6" transform="rotate(45 16 6)" fill="#fff" stroke="none"/></svg>';
   const typeIcon = (t) => (t === 'delivery' ? I.truck : t === 'return' ? I.ret : I.cash);
 
   // ---------- state & api ----------
@@ -143,13 +144,13 @@
     $('#app').innerHTML = `
     <div class="layout">
       <aside class="sidebar">
-        <div class="brand"><div class="brand-logo">🍢</div><div><b>Шашлык · Учёт</b><small>продажи по магазинам</small></div></div>
+        <div class="brand"><div class="brand-logo">${LOGO}</div><div><b>Шашлык · Учёт</b><small>продажи по магазинам</small></div></div>
         <a href="#/new" class="btn btn-primary btn-block side-cta">${I.plus} Новая запись</a>
         <nav class="side-nav">${NAV.map((n) => `<a href="${n.href}" class="${active === n.key ? 'active' : ''}">${n.icon}${n.label}</a>`).join('')}</nav>
         <div class="side-foot"><div class="avatar">${esc(initials(S.user))}</div><div class="who"><b>${esc(S.user)}</b><small>в системе</small></div>
           <button class="icon-btn" title="Выйти" id="logout">${I.out}</button></div>
       </aside>
-      <header class="topbar"><div class="brand-logo">🍢</div><b>Шашлык · Учёт</b><span class="spacer"></span><div class="avatar" style="width:32px;height:32px;font-size:13px;background:#efe9e2;color:var(--accent)">${esc(initials(S.user))}</div></header>
+      <header class="topbar"><div class="brand-logo">${LOGO}</div><b>Шашлык · Учёт</b><span class="spacer"></span><div class="avatar" style="width:32px;height:32px;font-size:13px;background:#efe9e2;color:var(--accent)">${esc(initials(S.user))}</div></header>
       <main class="main" id="view"></main>
       <nav class="bottom-nav">
         <a href="#/" class="${active === 'home' ? 'active' : ''}">${I.home}Главная</a>
@@ -168,7 +169,7 @@
   function loginView() {
     $('#app').innerHTML = `
     <div class="login"><form class="login-card" id="lf">
-      <div class="brand-logo">🍢</div>
+      <div class="brand-logo">${LOGO}</div>
       <h1>Учёт продаж</h1>
       <p>Шашлык по магазинам: отгрузки, возвраты и оплаты</p>
       <div class="stack" style="gap:14px">
@@ -185,7 +186,7 @@
         const r = await api('/login', { method: 'POST', body: { name: fd.get('name'), pin: fd.get('pin') } });
         S.token = r.token; S.user = r.user;
         localStorage.setItem('ss_token', r.token); localStorage.setItem('ss_user', r.user);
-        location.hash = '#/'; route();
+        if (location.hash === '#/' || !location.hash) route(); else location.hash = '#/';
       } catch (err) { toast(err.message, 'err'); btn.disabled = false; }
     };
     $('input[name=' + (S.user ? 'pin' : 'name') + ']').focus();
@@ -265,13 +266,13 @@
       const m = Object.fromEntries(days.map((d) => [d.d, d]));
       days = []; for (let x = from; x <= to; x = addDays(x, 1)) days.push(m[x] || { d: x, sales: 0, paid: 0 });
     }
-    const W = 640, H = 240, L = 46, B = 26, T = 10;
+    const W = Math.max(300, Math.round(el.clientWidth - 32)), H = 240, L = 50, B = 26, T = 10;
     const max = Math.max(1, ...days.map((d) => Math.max(d.sales, d.paid)));
     const n = days.length, slot = (W - L) / n, bw = Math.max(2, Math.min(18, slot * 0.36));
     const y = (v) => T + (H - T - B) * (1 - Math.max(0, v) / max);
     const ticks = [0, .25, .5, .75, 1].map((k) => max * k);
-    const every = Math.ceil(n / 10);
-    let svg = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:240px">`;
+    const every = Math.ceil(n / Math.max(3, Math.floor(W / 58)));
+    let svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`;
     ticks.forEach((tv) => { svg += `<line x1="${L}" x2="${W}" y1="${y(tv)}" y2="${y(tv)}" stroke="#eee8e1"/><text x="${L - 8}" y="${y(tv) + 4}" text-anchor="end" font-size="10.5" fill="#a8a29e">${short(tv)}</text>`; });
     days.forEach((d, i) => {
       const cx = L + slot * i + slot / 2;
@@ -645,7 +646,7 @@
             <a class="btn" href="#/new?type=payment&shop=${s.id}">${I.cash} Оплата</a>
             <a class="btn btn-primary" href="#/new?type=delivery&shop=${s.id}">${I.truck} Отгрузка</a></div>
         </div>
-        <div class="kpis" style="grid-template-columns:repeat(4,1fr)">
+        <div class="kpis k4">
           <div class="card kpi c-delivery"><div class="lbl"><i></i>Отгружено всего</div><div class="val">${short(s.delivered)}<small>сум</small></div><div class="hint">${money(s.delivered)}</div></div>
           <div class="card kpi c-return"><div class="lbl"><i></i>Возвраты</div><div class="val">${short(s.returned)}<small>сум</small></div><div class="hint">${money(s.returned)}</div></div>
           <div class="card kpi c-payment"><div class="lbl"><i></i>Оплачено</div><div class="val">${short(s.paid)}<small>сум</small></div><div class="hint">${money(s.paid)}</div></div>
@@ -770,7 +771,9 @@
   }
 
   // ---------- router ----------
+  let RID = 0;
   async function route() {
+    const rid = ++RID;
     if (!S.token) return loginView();
     const h = location.hash.slice(1) || '/';
     const [path, qs] = h.split('?');
@@ -789,6 +792,7 @@
       else if (path === '/more') moreView();
       else location.hash = '#/';
     } catch (e) {
+      if (rid !== RID) return; // пользователь уже ушёл на другую страницу
       if (S.token) { toast(e.message, 'err'); const v = $('#view'); if (v) v.innerHTML = `<div class="card empty"><div class="ico">⚠️</div><b>Не удалось загрузить</b>${esc(e.message)}<br><br><button class="btn" onclick="location.reload()">Обновить</button></div>`; }
     }
   }

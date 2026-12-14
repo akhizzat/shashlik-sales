@@ -14,6 +14,8 @@ const DB = {
   user: process.env.DB_USER || 'root',
   password: process.env.DB_PASSWORD || '',
   database: process.env.DB_NAME || 'shashlik_sales',
+  // соединение только с локальным MySQL: разрешаем получить RSA-ключ сервера для caching_sha2_password
+  allowPublicKeyRetrieval: ['127.0.0.1', 'localhost'].includes(process.env.DB_HOST || '127.0.0.1'),
 };
 
 const DEFAULT_PRODUCTS = [
@@ -24,7 +26,7 @@ const DEFAULT_PRODUCTS = [
 let pool;
 
 async function initDb() {
-  const root = await mysql.createConnection({ host: DB.host, port: DB.port, user: DB.user, password: DB.password });
+  const root = await mysql.createConnection({ host: DB.host, port: DB.port, user: DB.user, password: DB.password, allowPublicKeyRetrieval: DB.allowPublicKeyRetrieval });
   await root.query(`CREATE DATABASE IF NOT EXISTS \`${DB.database}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
   await root.end();
   pool = mysql.createPool({ ...DB, connectionLimit: 10, dateStrings: true, decimalNumbers: true, charset: 'utf8mb4' });
@@ -326,6 +328,12 @@ app.get('/api/report', wrap(async (req, res) => {
 }));
 
 app.get('/api/me', (req, res) => res.json({ user: req.user }));
+
+app.use((err, req, res, next) => {
+  if (err && err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Неверный формат данных' });
+  console.error(err);
+  res.status(500).json({ error: 'Ошибка сервера' });
+});
 
 app.use((req, res, next) => {
   if (req.path.startsWith('/api')) return res.status(404).json({ error: 'Not found' });
