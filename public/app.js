@@ -222,13 +222,13 @@
     $('#app').innerHTML = `
     <div class="layout">
       <aside class="sidebar">
-        <div class="brand"><div class="brand-logo">${LOGO}</div><div><b>Шашлык · Учёт</b><small>продажи по магазинам</small></div></div>
+        <div class="brand"><div class="brand-logo">${LOGO}</div><div><b>ŞAŞLIK OŞNA</b><small>учёт продаж по магазинам</small></div></div>
         <a href="#/new" class="btn btn-primary btn-block side-cta">${I.plus} Новая запись</a>
         <nav class="side-nav">${NAV.map((n) => `<a href="${n.href}" class="${active === n.key ? 'active' : ''}">${n.icon}${n.label}</a>`).join('')}<a href="#/people" class="${active === 'people' ? 'active' : ''}">${I.user}Сотрудники</a><a href="#/activity" class="${active === 'activity' ? 'active' : ''}">${I.list}История действий</a><a href="/instrukciya.pdf" target="_blank" rel="noopener">${I.note}Инструкция</a></nav>
         <div class="side-foot"><a href="#/profile" class="me-link">${uAva(S.uid, S.user, 'md')}<div class="who"><b>${esc(S.user)}</b><small>мой профиль</small></div></a>
           <button class="icon-btn" title="Выйти" id="logout">${I.out}</button></div>
       </aside>
-      <header class="topbar"><div class="brand-logo">${LOGO}</div><b>Шашлык · Учёт</b><span class="spacer"></span><a href="#/profile" title="Мой профиль">${uAva(S.uid, S.user, 'md')}</a></header>
+      <header class="topbar"><div class="brand-logo">${LOGO}</div><b>ŞAŞLIK OŞNA</b><span class="spacer"></span><a href="#/profile" title="Мой профиль">${uAva(S.uid, S.user, 'md')}</a></header>
       <main class="main" id="view"></main>
       <nav class="bottom-nav">
         <a href="#/" class="${active === 'home' ? 'active' : ''}">${I.home}Главная</a>
@@ -248,8 +248,8 @@
     $('#app').innerHTML = `
     <div class="login"><form class="login-card" id="lf">
       <div class="brand-logo">${LOGO}</div>
-      <h1>Учёт продаж</h1>
-      <p>Шашлык по магазинам: отгрузки, возвраты и оплаты</p>
+      <h1>ŞAŞLIK OŞNA</h1>
+      <p>Учёт продаж по магазинам: отгрузки, возвраты и оплаты</p>
       <div class="stack" style="gap:14px">
         <label class="field"><span>Ваше имя</span><input class="input" name="name" placeholder="Например, Азиз" value="${esc(S.user)}" required autocomplete="name"></label>
         <label class="field"><span>PIN-код</span><input class="input pin-input" name="pin" type="password" inputmode="numeric" placeholder="••••" required autocomplete="current-password"></label>
@@ -1132,7 +1132,7 @@
   // ---------- установка как приложение ----------
   let installEvt = null;
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
-  window.addEventListener('appinstalled', () => { installEvt = null; toast('Приложение установлено — ищите иконку «Шашлык»'); });
+  window.addEventListener('appinstalled', () => { installEvt = null; toast('Приложение установлено — ищите иконку «ŞAŞLIK OŞNA»'); });
   if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
   const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   async function installApp() {
@@ -1151,7 +1151,7 @@
         : ['Откройте сайт в <b>Chrome</b> или <b>Edge</b>', 'В адресной строке справа нажмите значок <b>установки</b> (монитор со стрелкой) — или меню <b>⋮</b> → «Установить приложение»', 'Нажмите <b>«Установить»</b>'];
     modal({
       title: 'Установить на главный экран',
-      body: `<div class="inst"><img src="/icon-192.png" alt=""><div><b>Шашлык</b><span>Иконка появится на экране телефона, сайт будет открываться как приложение — без адресной строки</span></div></div>
+      body: `<div class="inst"><img src="/icon-192.png" alt=""><div><b>ŞAŞLIK OŞNA</b><span>Иконка появится на экране телефона, сайт будет открываться как приложение — без адресной строки</span></div></div>
         <ol class="inst-steps">${steps.map((x) => `<li>${x}</li>`).join('')}</ol>`,
       foot: '<button class="btn btn-primary" data-close>Понятно</button>',
     });
