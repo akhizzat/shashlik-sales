@@ -1129,11 +1129,40 @@
     };
   }
 
+  // ---------- установка как приложение ----------
+  let installEvt = null;
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
+  window.addEventListener('appinstalled', () => { installEvt = null; toast('Приложение установлено — ищите иконку «Шашлык»'); });
+  if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+  const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  async function installApp() {
+    if (installEvt) {
+      installEvt.prompt();
+      const r = await installEvt.userChoice.catch(() => null);
+      installEvt = null;
+      if (r && r.outcome === 'accepted') return;
+    }
+    const ua = navigator.userAgent;
+    const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && 'ontouchend' in document);
+    const steps = ios
+      ? ['Откройте сайт в <b>Safari</b>', 'Нажмите кнопку <b>«Поделиться»</b> (квадрат со стрелкой вверх) внизу экрана', 'Выберите <b>«На экран „Домой“»</b>', 'Нажмите <b>«Добавить»</b>']
+      : /Android/.test(ua)
+        ? ['Откройте сайт в <b>Chrome</b>', 'Нажмите <b>⋮</b> (три точки) вверху справа', 'Выберите <b>«Установить приложение»</b> или <b>«Добавить на главный экран»</b>', 'Подтвердите — <b>«Установить»</b>']
+        : ['Откройте сайт в <b>Chrome</b> или <b>Edge</b>', 'В адресной строке справа нажмите значок <b>установки</b> (монитор со стрелкой) — или меню <b>⋮</b> → «Установить приложение»', 'Нажмите <b>«Установить»</b>'];
+    modal({
+      title: 'Установить на главный экран',
+      body: `<div class="inst"><img src="/icon-192.png" alt=""><div><b>Шашлык</b><span>Иконка появится на экране телефона, сайт будет открываться как приложение — без адресной строки</span></div></div>
+        <ol class="inst-steps">${steps.map((x) => `<li>${x}</li>`).join('')}</ol>`,
+      foot: '<button class="btn btn-primary" data-close>Понятно</button>',
+    });
+  }
+
   function moreView() {
     const v = shell('more');
     const me = S.users[S.uid] || {};
     v.innerHTML = `<div class="page-head"><div><h1>Ещё</h1></div></div>
       <a href="#/profile" class="card me-card">${uAva(S.uid, S.user, 'lg')}<div><b>${esc(S.user)}</b><span>${esc(me.phone || 'Номер не указан')}</span><small>Мой профиль — фото, имя, телефон</small></div><span class="chev">${I.chev}</span></a>
+      ${isStandalone() ? '' : `<button class="card install-card" id="inst">${I.plus}<div><b>Установить как приложение</b><span>Иконка на главном экране — без ссылки и адресной строки</span></div></button>`}
       <div class="card more-list">
         <a href="#/people">${I.user}Сотрудники<span class="chev">${I.chev.replace('<svg', '<svg style="width:18px;height:18px;color:var(--faint)"')}</span></a>
         <a href="#/activity">${I.list}История действий — кто, что и когда<span class="chev">${I.chev.replace('<svg', '<svg style="width:18px;height:18px;color:var(--faint)"')}</span></a>
@@ -1144,6 +1173,7 @@
         <a href="javascript:void 0" id="lo" style="color:var(--red)">${I.out.replace('<svg', '<svg style="color:var(--red)"')}Выйти</a>
       </div>`;
     $('#lo').onclick = logout;
+    if ($('#inst')) $('#inst').onclick = installApp;
   }
 
   // ---------- профиль ----------

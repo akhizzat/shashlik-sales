@@ -555,3 +555,13 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 
 .op-who { display: flex; align-items: center; gap: 2px; margin-top: 6px; font-size: 12.5px; color: var(--muted); font-weight: 600; min-width: 0; }
 .op-who span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- установка приложения ---------- */
+.install-card { display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px 16px; margin-bottom: 14px; border: 1.5px dashed #f3b48a; background: #fff7f1; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.install-card > svg { width: 38px; height: 38px; padding: 8px; border-radius: 12px; background: var(--accent); color: #fff; flex-shrink: 0; }
+.install-card div { display: flex; flex-direction: column; min-width: 0; }
+.install-card b { font-size: 15px; } .install-card span { font-size: 12.5px; color: var(--muted); }
+.inst { display: flex; gap: 14px; align-items: center; margin-bottom: 14px; }
+.inst img { width: 60px; height: 60px; border-radius: 15px; box-shadow: 0 3px 10px rgba(0,0,0,.15); }
+.inst div { display: flex; flex-direction: column; } .inst span { font-size: 13px; color: var(--muted); }
+.inst-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 9px; font-size: 14.5px; line-height: 1.4; }
