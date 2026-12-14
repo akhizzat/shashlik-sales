@@ -202,6 +202,11 @@
     loginView();
   }
 
+  function plural(n, one, few, many) {
+    const a = Math.abs(n) % 100, b = a % 10;
+    return a > 10 && a < 20 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many;
+  }
+
   // ---------- period ----------
   function periodRange(p) {
     const t = today();
@@ -221,7 +226,6 @@
     const [st] = await Promise.all([api(`/stats?from=${r.from}&to=${r.to}`), loadShops()]);
     const t = st.totals;
     const net = t.delivered - t.returned;
-    const maxP = Math.max(1, ...st.byProduct.map((p) => p.sum));
     const debtors = S.shops.filter((s) => Math.round(s.balance) !== 0).sort((a, b) => b.balance - a.balance).slice(0, 8);
     v.innerHTML = `
       <div class="page-head">
@@ -235,16 +239,16 @@
         <div class="card kpi"><div class="lbl"><i style="background:#a855f7"></i>Продано порций</div><div class="val">${fmt(t.qty, 1)}<small>шт</small></div><div class="hint">чистая выручка ${short(net)}</div></div>
         <div class="card kpi hl"><div class="lbl"><i style="background:#fb923c"></i>Общий долг магазинов</div><div class="val">${short(t.debt)}<small>сум</small></div><div class="hint">${money(t.debt)} · на сегодня</div></div>
       </div>
-      <div class="grid g-3-2">
-        <div class="card"><div class="card-head"><h3>Продажи и оплаты по дням</h3><a href="#/journal" class="muted">Журнал →</a></div>
-          <div class="chart" id="chart"></div></div>
-        <div class="card"><div class="card-head"><h3>По товарам</h3><span class="muted">${st.byProduct.length ? 'чистые продажи' : ''}</span></div>
-          ${st.byProduct.length ? `<div class="bars">${st.byProduct.map((p) => `
-            <div class="bar-row"><div class="top"><span>${esc(p.name)} <span class="faint" style="font-weight:600">· ${fmt(p.qty, 1)} шт</span></span><span>${short(p.sum)}</span></div>
-            <div class="bar-track"><div class="bar-fill" style="width:${Math.max(2, (p.sum / maxP) * 100)}%"></div></div></div>`).join('')}</div>`
-            : '<div class="empty"><div class="ico">🍢</div>Нет продаж за период</div>'}
-        </div>
+      <div class="card qty-card"><div class="card-head"><h3>Сколько штук продано</h3><span class="muted">${r.from && r.from === r.to ? dateHuman(r.from) : (PERIODS.find((x) => x[0] === S.period) || ['', ''])[1].toLowerCase()} · все магазины</span></div>
+        ${st.byProduct.length ? `<div class="qty-list">${st.byProduct.map((p) => `
+          <div class="qty-row"><div class="qn"><b>${esc(p.name)}</b><span>${p.shops ? `в ${p.shops} ${plural(p.shops, 'магазин', 'магазина', 'магазинов')}` : ''}${p.rq ? `${p.shops ? ' · ' : ''}отгружено ${fmt(p.dq, 1)}, возврат ${fmt(p.rq, 1)}` : ''}</span></div>
+            <div class="qv"><b>${fmt(p.qty, 1)} <small>шт</small></b><span>${money(p.sum)}</span></div></div>`).join('')}
+          <div class="qty-row qty-total"><div class="qn"><b>Всего</b><span>${st.byProduct.length} ${plural(st.byProduct.length, 'товар', 'товара', 'товаров')}</span></div>
+            <div class="qv"><b>${fmt(t.qty, 1)} <small>шт</small></b><span>${money(net)}</span></div></div></div>`
+          : '<div class="empty"><div class="ico">🍢</div>За этот период ничего не продано</div>'}
       </div>
+      <div class="card" style="margin-top:16px"><div class="card-head"><h3>Продажи и оплаты по дням</h3><a href="#/journal" class="muted">Журнал →</a></div>
+        <div class="chart" id="chart"></div></div>
       <div class="grid g-2" style="margin-top:16px">
         <div class="card"><div class="card-head"><h3>Магазины за период</h3><a href="#/report" class="muted">Отчёт →</a></div>
           ${st.byShop.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Магазин</th><th class="r">Продажи</th><th class="r">Оплачено</th></tr></thead><tbody>

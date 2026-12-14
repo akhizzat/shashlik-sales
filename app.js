@@ -246,10 +246,14 @@ app.get('/api/stats', wrap(async (req, res) => {
       SUM(CASE WHEN type='payment' THEN amount ELSE 0 END) AS paid
     FROM operations o ${f.sql} GROUP BY o.op_date ORDER BY o.op_date`, f.args);
   const byProduct = await q(`SELECT i.product_name AS name,
+      COALESCE(SUM(CASE WHEN o.type='delivery' THEN i.qty END),0) AS dq,
+      COALESCE(SUM(CASE WHEN o.type='return' THEN i.qty END),0) AS rq,
       SUM(CASE WHEN o.type='delivery' THEN i.qty ELSE -i.qty END) AS qty,
-      SUM(CASE WHEN o.type='delivery' THEN i.qty*i.price ELSE -i.qty*i.price END) AS sum
-    FROM operation_items i JOIN operations o ON o.id=i.operation_id ${f.sql}
-    GROUP BY i.product_name ORDER BY sum DESC`, f.args);
+      SUM(CASE WHEN o.type='delivery' THEN i.qty*i.price ELSE -i.qty*i.price END) AS sum,
+      COUNT(DISTINCT CASE WHEN o.type='delivery' THEN o.shop_id END)::int AS shops
+    FROM operation_items i JOIN operations o ON o.id=i.operation_id
+      LEFT JOIN products p ON p.id=i.product_id ${f.sql}
+    GROUP BY i.product_name ORDER BY MIN(COALESCE(p.sort,9999)), MIN(COALESCE(p.id,999999)), i.product_name`, f.args);
   const byShop = await q(`SELECT s.id, s.name,
       COALESCE(SUM(CASE WHEN o.type='delivery' THEN o.amount WHEN o.type='return' THEN -o.amount ELSE 0 END),0) AS sales,
       COALESCE(SUM(CASE WHEN o.type='payment' THEN o.amount ELSE 0 END),0) AS paid
