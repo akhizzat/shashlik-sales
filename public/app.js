@@ -1134,7 +1134,7 @@
           const btn = $('#pfs', el); if (btn.disabled) return; btn.disabled = true;
           try {
             const r = p ? await api('/products/' + p.id, { method: 'PUT', body: fd }) : await api('/products', { method: 'POST', body: fd });
-            toast(p ? 'Сохранено' : `Товар «${fd.name}» добавлен`); await loadProducts(); onDone && onDone(p ? p.id : r.id);
+            toast(p ? 'Сохранено' : `Товар «${fd.name}» добавлен`); await loadProducts(); close(); onDone && onDone(p ? p.id : r.id);
           } catch (err) { toast(err.message, 'err'); btn.disabled = false; }
         };
         $('#pf', el).onsubmit = submit; $('#pfs', el).onclick = submit;
