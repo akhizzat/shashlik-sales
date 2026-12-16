@@ -316,7 +316,7 @@
       <div class="kpis">
         <div class="card kpi c-delivery"><div class="lbl"><i></i>Отгружено</div><div class="val">${short(t.delivered)}<small>сум</small></div><div class="hint">${money(t.delivered)}</div></div>
         <div class="card kpi c-return"><div class="lbl"><i></i>Возвраты</div><div class="val">${short(t.returned)}<small>сум</small></div><div class="hint">${money(t.returned)}</div></div>
-        <div class="card kpi c-payment"><div class="lbl"><i></i>Получено денег</div><div class="val">${short(t.paid)}<small>сум</small></div><div class="hint">${money(t.paid)}</div></div>
+        <button type="button" class="card kpi c-payment kpi-btn" id="kpiPaid"><div class="lbl"><i></i>Получено денег<span class="kpi-more">Подробно →</span></div><div class="val">${short(t.paid)}<small>сум</small></div><div class="hint">${money(t.paid)}</div></button>
         <div class="card kpi"><div class="lbl"><i style="background:#a855f7"></i>Продано порций</div><div class="val">${fmt(t.qty, 1)}<small>шт</small></div><div class="hint">чистая выручка ${short(net)}</div></div>
         <div class="card kpi hl"><div class="lbl"><i style="background:#fb923c"></i>Общий долг магазинов</div><div class="val">${short(t.debt)}<small>сум</small></div><div class="hint">${money(t.debt)} · на сегодня</div></div>
       </div>
@@ -344,7 +344,76 @@
       </div>`;
     $$('#per button').forEach((b) => (b.onclick = () => { S.period = b.dataset.p; localStorage.setItem('ss_period', S.period); route(); }));
     $$('[data-shop]', v).forEach((tr) => (tr.onclick = () => (location.hash = '#/shop/' + tr.dataset.shop)));
+    $('#kpiPaid').onclick = () => salesDetailModal(r);
     drawChart($('#chart'), st.daily, r);
+  }
+
+  // «Получено денег» → сколько пачек, кому, когда и где продано, и сколько денег пришло
+  function salesDetailModal(r) {
+    const perLabel = r.from ? (r.from === r.to ? dateHuman(r.from) : dateHuman(r.from) + ' — ' + dateHuman(r.to)) : 'за всё время';
+    modal({
+      title: 'Продажи и оплаты',
+      wide: true,
+      body: `<div class="muted" style="margin:-4px 0 12px">${perLabel}</div><div id="sdBody"><div class="skeleton" style="height:220px"></div></div>`,
+      onMount: async (el, close) => {
+        const box = $('#sdBody', el);
+        try {
+          const qs = new URLSearchParams(Object.entries({ from: r.from, to: r.to }).filter(([, x]) => x)).toString();
+          const res = await api('/operations?limit=2000' + (qs ? '&' + qs : ''));
+          if (!box.isConnected) return;
+          const shopsById = Object.fromEntries(S.shops.map((s) => [s.id, s]));
+          const sign = (o) => (o.type === 'delivery' ? 1 : o.type === 'return' ? -1 : 0);
+          // день → магазин → { пачки, товары, деньги, кто }
+          const days = {}; const byShop = {};
+          res.operations.forEach((o) => {
+            const d = o.op_date.slice(0, 10);
+            const row = ((days[d] ||= {})[o.shop_id] ||= { shop_id: o.shop_id, name: o.shop_name, qty: 0, sum: 0, paid: 0, items: {}, who: new Set(), methods: new Set() });
+            const tot = (byShop[o.shop_id] ||= { shop_id: o.shop_id, name: o.shop_name, qty: 0, sum: 0, paid: 0 });
+            if (o.type === 'payment') {
+              row.paid += +o.amount; tot.paid += +o.amount;
+              if (o.method) row.methods.add(o.method);
+            } else {
+              const k = sign(o);
+              o.items.forEach((i) => {
+                const n = i.product_name + (i.wholesale && !hasOpt(i.product_name) ? ' (опт)' : '');
+                row.items[n] = (row.items[n] || 0) + k * i.qty;
+                row.qty += k * i.qty; tot.qty += k * i.qty;
+              });
+              row.sum += k * o.amount; tot.sum += k * o.amount;
+            }
+            if (o.created_by) row.who.add(o.created_by);
+          });
+          const t = res.totals;
+          const addr = (id) => { const s = shopsById[id]; return s && s.address ? esc(s.address) : ''; };
+          const shopsList = Object.values(byShop).sort((a, b) => b.qty - a.qty || b.paid - a.paid);
+          const dayKeys = Object.keys(days).sort().reverse();
+          if (!dayKeys.length) { box.innerHTML = '<div class="empty"><div class="ico">🍢</div>За этот период записей нет</div>'; return; }
+          box.innerHTML = `
+            <div class="totals-bar sd-tot"><div class="tot-qty"><span>Продано пачек</span><b>${fmt(t.qty, 1)} шт</b></div>
+              <div>Получено денег<b style="color:var(--green)">${money(t.paid)}</b></div><div>Продано на сумму<b style="color:var(--accent)">${money(t.delivered - t.returned)}</b></div><div>Магазинов<b>${shopsList.length}</b></div></div>
+            <h4 class="sd-h">Кому продано</h4>
+            <div class="table-wrap"><table class="tbl"><thead><tr><th>Магазин / где</th><th class="r">Пачек</th><th class="r">Сумма</th><th class="r">Получено</th></tr></thead><tbody>
+              ${shopsList.map((s) => `<tr class="click" data-sd-shop="${s.shop_id}"><td><b>${esc(s.name)}</b>${addr(s.shop_id) ? `<div class="muted sd-addr">📍 ${addr(s.shop_id)}</div>` : ''}</td><td class="r"><b style="color:var(--accent)">${fmt(s.qty, 2)}</b></td><td class="r nw">${short(s.sum)}</td><td class="r nw" style="color:var(--green)">${short(s.paid)}</td></tr>`).join('')}
+            </tbody></table></div>
+            <h4 class="sd-h">Когда продано</h4>
+            ${dayKeys.map((d) => {
+              const rows = Object.values(days[d]);
+              const dq = rows.reduce((a, x) => a + x.qty, 0), dp = rows.reduce((a, x) => a + x.paid, 0);
+              return `<div class="day-group"><div class="day-title"><span>${dateHuman(d, true)}</span><span>${dq ? `<b style="color:var(--accent)">${fmt(dq, 1)} шт</b>` : ''}${dq && dp ? ' · ' : ''}${dp ? `получено ${short(dp)}` : ''}</span></div>
+                <div class="card">${rows.map((x) => `<div class="op" data-sd-shop="${x.shop_id}">
+                  <div class="op-body"><div class="t">${esc(x.name)}</div>
+                    ${addr(x.shop_id) ? `<div class="d">📍 ${addr(x.shop_id)}</div>` : ''}
+                    ${Object.keys(x.items).length ? `<div class="d">${Object.entries(x.items).map(([n, q]) => `${esc(n)} × ${fmt(q, 2)}`).join(', ')}</div>` : ''}
+                    ${x.qty ? `<div class="op-qty delivery">Пачек: <b>${fmt(x.qty, 2)} шт</b> · ${money(x.sum)}</div>` : ''}
+                    ${x.who.size ? `<div class="op-who"><span>${esc([...x.who].join(', '))}</span></div>` : ''}</div>
+                  <div class="op-amt payment">${x.paid ? '+' + money(x.paid) + (x.methods.size ? `<div class="muted sd-meth">${esc([...x.methods].join(', '))}</div>` : '') : '<span class="muted">—</span>'}</div>
+                </div>`).join('')}</div></div>`;
+            }).join('')}
+            ${res.operations.length >= 2000 ? '<p class="muted" style="text-align:center">Показаны последние 2000 записей — выберите период короче</p>' : ''}`;
+          $$('[data-sd-shop]', box).forEach((e) => (e.onclick = () => { close(); location.hash = '#/shop/' + e.dataset.sdShop; }));
+        } catch (e) { if (box.isConnected) box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+      },
+    });
   }
 
   function drawChart(el, daily, r) {

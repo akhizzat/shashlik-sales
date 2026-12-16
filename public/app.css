@@ -663,3 +663,13 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .sh-tile span { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,.6); color: #fff; font-size: 10.5px; font-weight: 800; padding: 2px 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sh-inv-t { font-size: 13px; font-weight: 800; color: var(--muted); margin: 12px 0 6px; }
 #shMore { margin-top: 6px; }
+
+/* «Получено денег» — кнопка и окно подробностей */
+.kpi-btn { font: inherit; color: inherit; text-align: left; width: 100%; cursor: pointer; transition: transform .12s, box-shadow .12s; }
+.kpi-btn:hover { transform: translateY(-1px); box-shadow: var(--shadow-lg); }
+.kpi-btn:active { transform: none; }
+.kpi-more { margin-left: auto; font-size: 11.5px; color: var(--green); font-weight: 800; }
+.sd-h { font-size: 15px; font-weight: 800; margin: 18px 0 8px; }
+.sd-addr { font-size: 12.5px; font-weight: 600; margin-top: 2px; }
+.sd-meth { font-size: 12px; font-weight: 600; margin-top: 2px; }
+.sd-tot { margin-bottom: 4px; }
