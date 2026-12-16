@@ -648,3 +648,18 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .inv-new .input { flex: 1 1 200px; font-weight: 700; }
 .inv-new .btn { flex: 0 0 auto; }
 @media (max-width: 920px) { .inv-new { padding: 0 16px 12px; } .inv-new .btn { flex: 1 1 100%; justify-content: center; } }
+
+/* ---------- история магазина в форме записи ---------- */
+.sh-sub { font-size: 13px; margin: 4px 0 10px; }
+.sh-op { border-top: 1px solid var(--line); padding: 11px 0; display: flex; flex-direction: column; gap: 5px; }
+.sh-top { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.sh-top .op-amt { font-size: 14px; white-space: nowrap; }
+.sh-items { font-size: 13.5px; line-height: 1.35; }
+.sh-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.sh-meta .op-ph { margin-top: 0; }
+.sh-ph { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 4px; }
+.sh-tile { position: relative; flex: 0 0 64px; height: 64px; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: var(--surface-2); cursor: zoom-in; }
+.sh-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sh-tile span { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,.6); color: #fff; font-size: 10.5px; font-weight: 800; padding: 2px 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sh-inv-t { font-size: 13px; font-weight: 800; color: var(--muted); margin: 12px 0 6px; }
+#shMore { margin-top: 6px; }

@@ -277,6 +277,22 @@ app.delete('/api/photos/:pid', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// история магазина для формы записи: прошлые записи с товарами, автором, № и фото накладных + накладные магазина
+app.get('/api/shops/:id/history', wrap(async (req, res) => {
+  const id = intId(req.params.id);
+  const exclude = Number(req.query.exclude) || 0;
+  const limit = Math.min(Number(req.query.limit) || 10, 30);
+  const ops = await q(`SELECT o.*, s.name AS shop_name FROM operations o JOIN shops s ON s.id=o.shop_id
+    WHERE o.shop_id=$1 AND o.id<>$2 ORDER BY o.op_date DESC, o.id DESC LIMIT ${limit}`, [id, exclude]);
+  await attachItems(ops);
+  const photos = ops.length ? await q('SELECT id, operation_id, COALESCE(icon, thumb) AS icon FROM operation_photos WHERE operation_id = ANY($1::int[]) ORDER BY id', [ops.map((o) => o.id)]) : [];
+  ops.forEach((o) => (o.photos = photos.filter((p) => p.operation_id === o.id)));
+  const invoices = await q(`SELECT id, icon, invoice_no, created_by, created_at FROM shop_photos WHERE shop_id=$1 AND kind='invoice' ORDER BY id DESC LIMIT 12`, [id]);
+  const [cnt] = await q(`SELECT COUNT(*) FILTER (WHERE type='delivery')::int AS deliveries, COUNT(*)::int AS total,
+    MAX(op_date) FILTER (WHERE type='delivery') AS last_delivery FROM operations WHERE shop_id=$1 AND id<>$2`, [id, exclude]);
+  res.json({ ops, invoices, ...cnt });
+}));
+
 // ---------- фото накладных (к записям) ----------
 app.get('/api/operations/:id/photos', wrap(async (req, res) => {
   res.json(await q('SELECT id, thumb, created_by, created_at FROM operation_photos WHERE operation_id=$1 ORDER BY id', [intId(req.params.id)]));
@@ -285,11 +301,12 @@ app.post('/api/operations/:id/photos', wrap(async (req, res) => {
   const id = intId(req.params.id);
   const { thumb, full } = req.body || {};
   if (!isImg(thumb, 250e3) || !isImg(full, 3.6e6)) throw bad('Неверный файл фотографии');
+  const icon = isImg(req.body.icon, 60e3) ? req.body.icon : null; // маленькая копия — для истории магазина
   const [op] = await q('SELECT o.id, o.type, o.shop_id, s.name FROM operations o JOIN shops s ON s.id=o.shop_id WHERE o.id=$1', [id]);
   if (!op) throw bad('Запись не найдена');
   const [{ c }] = await q('SELECT COUNT(*)::int c FROM operation_photos WHERE operation_id=$1', [id]);
   if (c >= 20) throw bad('К одной записи можно прикрепить не больше 20 фото');
-  const [r] = await q('INSERT INTO operation_photos (operation_id, thumb, full_img, created_by) VALUES ($1,$2,$3,$4) RETURNING id', [id, thumb, full, req.user]);
+  const [r] = await q('INSERT INTO operation_photos (operation_id, thumb, full_img, created_by, icon) VALUES ($1,$2,$3,$4,$5) RETURNING id', [id, thumb, full, req.user, icon]);
   await act(req, 'photo.add', { id, shop: op.shop_id, text: `Фото накладной · ${RU_TYPE[op.type]} · ${op.name}` });
   res.json({ id: r.id });
 }));

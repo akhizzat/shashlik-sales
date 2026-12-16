@@ -113,6 +113,7 @@ ALTER TABLE operations ADD COLUMN IF NOT EXISTS invoice_no TEXT;
 ALTER TABLE shop_photos ADD COLUMN IF NOT EXISTS invoice_no TEXT;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS wholesale BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE operation_items ADD COLUMN IF NOT EXISTS wholesale BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE operation_photos ADD COLUMN IF NOT EXISTS icon TEXT;
 CREATE TABLE IF NOT EXISTS app_flags (key TEXT PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now());
 -- профили для тех, кто уже вносил записи, и привязка их записей
 INSERT INTO users (name) SELECT DISTINCT ON (lower(created_by)) created_by FROM operations

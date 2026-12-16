@@ -445,6 +445,7 @@
             <label class="field"><span>Дата</span><input type="date" class="input" id="date" value="${st.date}" max="${addDays(today(), 30)}">
               <div class="chips" style="margin-top:2px"><button type="button" class="chip" data-d="0">Сегодня</button><button type="button" class="chip" data-d="-1">Вчера</button></div></label>
           </div></div>
+          <div id="shopHist"></div>
           <div id="goods"></div>
           <div id="payment"></div>
           <div class="card card-pad"><label class="field"><span>Комментарий</span><textarea class="input" id="note" placeholder="Необязательно">${esc(st.note)}</textarea></label>
@@ -570,6 +571,40 @@
       update();
     };
     $$('#types button').forEach((b) => (b.onclick = () => setType(b.dataset.t)));
+    // история выбранного магазина: что, когда, кто привозил, № и фото прошлых накладных
+    let histSeq = 0;
+    const loadShopHist = async () => {
+      const box = $('#shopHist'); const my = ++histSeq;
+      if (!st.shop_id) { box.innerHTML = ''; return; }
+      const sid = st.shop_id;
+      box.innerHTML = '<div class="card card-pad"><div class="skeleton" style="height:80px"></div></div>';
+      let h;
+      try { h = await api(`/shops/${sid}/history?limit=15${op ? '&exclude=' + op.id : ''}`); } catch (e) { if (my === histSeq) box.innerHTML = ''; return; }
+      if (my !== histSeq || !box.isConnected) return;
+      const sName = (S.shops.find((x) => x.id == sid) || {}).name || '';
+      const lists = [];
+      const phTiles = (list) => { lists.push(list); const li = lists.length - 1; return `<div class="sh-ph">${list.map((p, i) => `<button type="button" class="sh-tile" data-l="${li}" data-i="${i}"><img src="${p.thumb}" alt="Накладная" loading="lazy">${p.no ? `<span>№ ${esc(p.no)}</span>` : ''}</button>`).join('')}</div>`; };
+      const row = (o, i) => {
+        const photos = o.photos.map((p) => ({ id: p.id, thumb: p.icon, no: o.invoice_no, fullUrl: '/op-photos/' + p.id, cap: `${o.invoice_no ? '№ ' + o.invoice_no + ' · ' : ''}${TYPES[o.type].name} · ${dateHuman(o.op_date)}` }));
+        const q = o.items.reduce((a, x) => a + +x.qty, 0);
+        return `<div class="sh-op ${i >= 4 ? 'hidden sh-more' : ''}">
+          <div class="sh-top"><span class="badge ${TYPES[o.type].badge}">${TYPES[o.type].name}</span><b>${dateHuman(o.op_date, true)}</b><span class="spacer"></span><b class="op-amt ${o.type}">${o.type === 'delivery' ? '' : o.type === 'return' ? '−' : '+'}${money(o.amount)}</b></div>
+          <div class="sh-items">${o.type === 'payment' ? esc(o.method || 'Оплата') : o.items.map((x) => `${itemName(x)} × ${fmt(x.qty, 2)}`).join(', ') + ` · <b>${fmt(q, 2)} шт</b>`}${o.note ? ` · <span class="muted">${esc(o.note)}</span>` : ''}</div>
+          <div class="sh-meta">${uAva(o.created_by_id, o.created_by, 'xs')}<span>${esc(o.created_by || '—')} · ${hhmm(o.created_at)}</span>${o.invoice_no ? `<span class="op-ph op-inv">накл. № ${esc(o.invoice_no)}</span>` : ''}</div>
+          ${photos.length ? phTiles(photos) : ''}
+        </div>`;
+      };
+      const inv = h.invoices.map((p) => ({ id: p.id, thumb: p.icon, no: p.invoice_no, fullUrl: '/photos/' + p.id, cap: `${p.invoice_no ? '№ ' + p.invoice_no + ' · ' : ''}Накладная магазина · ${ddmm(p.created_at)}` }));
+      box.innerHTML = `<div class="card card-pad sh-card">
+        <div class="row"><h3 style="font-size:16px">История магазина</h3><span class="spacer"></span><a href="#/shop/${sid}" class="muted" style="font-size:13px;font-weight:700">Вся история →</a></div>
+        <div class="muted sh-sub">${h.total ? `${esc(sName)} · отгрузок: <b>${h.deliveries}</b>${h.last_delivery ? ` · последняя ${dateHuman(h.last_delivery)}` : ''}` : 'Записей по этому магазину ещё не было — это первая'}</div>
+        ${h.ops.map(row).join('')}
+        ${h.ops.length > 4 ? `<button type="button" class="btn btn-sm btn-block" id="shMore">Показать ещё ${h.ops.length - 4}</button>` : ''}
+        ${inv.length ? `<div class="sh-inv-t">Накладные магазина</div>${phTiles(inv)}` : ''}
+      </div>`;
+      $$('.sh-tile', box).forEach((b) => (b.onclick = () => lightbox(lists[+b.dataset.l], +b.dataset.i)));
+      const m = $('#shMore', box); if (m) m.onclick = () => { $$('.sh-more', box).forEach((x) => x.classList.remove('hidden')); m.remove(); };
+    };
     let shopPh = null;
     const mountShopPh = () => {
       const prev = $('#opshph'); const box = prev.cloneNode(false); prev.replaceWith(box); // новый контейнер без старых обработчиков
@@ -580,7 +615,7 @@
     };
     $('#shop').onchange = (e) => {
       if (shopPh && shopPh.changed) toast('Несохранённые фото прежнего магазина убраны', 'err');
-      st.shop_id = e.target.value; showShopDebt(); renderQuick(); update(); mountShopPh();
+      st.shop_id = e.target.value; showShopDebt(); renderQuick(); update(); mountShopPh(); loadShopHist();
     };
     $('#date').onchange = (e) => (st.date = e.target.value);
     $$('[data-d]').forEach((c) => (c.onclick = () => { st.date = addDays(today(), Number(c.dataset.d)); $('#date').value = st.date; }));
@@ -589,7 +624,7 @@
     $('#addShop').onclick = () => shopModal(null, async (id) => {
       await loadShops(); st.shop_id = id;
       $('#shop').innerHTML = '<option value="">— выберите магазин —</option>' + S.shops.filter((s) => s.active).map((s) => `<option value="${s.id}" ${s.id == id ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
-      showShopDebt(); renderQuick(); update(); mountShopPh();
+      showShopDebt(); renderQuick(); update(); mountShopPh(); loadShopHist();
     });
 
     const save = async () => {
@@ -625,9 +660,9 @@
         else location.hash = '#/journal';
       } catch (e) { toast(e.message, 'err'); $$('#save,#mSave').forEach((b) => (b.disabled = false)); }
     };
-    const opPh = photoEditor($('#opph'), { max: 20, emptyText: 'Фото накладной',
+    const opPh = photoEditor($('#opph'), { max: 20, withIcon: true, emptyText: 'Фото накладной',
       load: op && op.photo_count ? () => api(`/operations/${op.id}/photos`).then((r) => r.map((p) => ({ ...p, fullUrl: '/op-photos/' + p.id }))) : null });
-    mountShopPh();
+    mountShopPh(); loadShopHist();
     $('#save').onclick = save; $('#mSave').onclick = save;
     const del = async () => {
       if (!(await confirmBox(`Удалить запись «${TYPES[op.type].name}» на ${money(op.amount)}?`))) return;
