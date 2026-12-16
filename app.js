@@ -119,12 +119,13 @@ app.get('/api/products', wrap(async (req, res) => {
 }));
 app.post('/api/products', wrap(async (req, res) => {
   const { name, price, unit } = req.body || {};
-  const wholesale = !!(req.body || {}).wholesale;
+  // слово «опт» в названии нового товара — значит, он оптовый
+  const wholesale = !!(req.body || {}).wholesale || /опт/i.test(String(name || ''));
   if (!String(name || '').trim()) throw bad('Укажите название');
   if (!(num(price) >= 0)) throw bad('Неверная цена');
   const [r] = await q(`INSERT INTO products (name, price, unit, wholesale, sort)
     VALUES ($1, $2, $3, $4, (SELECT COALESCE(MAX(sort),0)+1 FROM products)) RETURNING id`, [String(name).trim(), num(price), unit || 'порция', wholesale]);
-  await act(req, 'product.create', { id: r.id, text: `${String(name).trim()}${wholesale ? ' (опт)' : ''} · ${rub(num(price))}` });
+  await act(req, 'product.create', { id: r.id, text: `${String(name).trim()}${wholesale && !/опт/i.test(name) ? ' (опт)' : ''} · ${rub(num(price))}` });
   res.json({ id: r.id });
 }));
 app.put('/api/products/:id', wrap(async (req, res) => {
@@ -179,7 +180,7 @@ app.get('/api/shops/:id', wrap(async (req, res) => {
   const shop = rows[0];
   shop.balance = shop.delivered - shop.returned - shop.paid;
   shop.products = await q(`
-    SELECT i.product_name || CASE WHEN i.wholesale THEN ' (опт)' ELSE '' END AS name,
+    SELECT i.product_name || CASE WHEN i.wholesale AND i.product_name !~* 'опт' THEN ' (опт)' ELSE '' END AS name,
       SUM(CASE WHEN o.type='delivery' THEN i.qty ELSE 0 END) AS delivered_qty,
       SUM(CASE WHEN o.type='return' THEN i.qty ELSE 0 END) AS returned_qty,
       SUM(CASE WHEN o.type='delivery' THEN i.qty*i.price ELSE -i.qty*i.price END) AS sum
@@ -448,7 +449,7 @@ app.get('/api/stats', wrap(async (req, res) => {
       SUM(CASE WHEN type='delivery' THEN amount WHEN type='return' THEN -amount ELSE 0 END) AS sales,
       SUM(CASE WHEN type='payment' THEN amount ELSE 0 END) AS paid
     FROM operations o ${f.sql} GROUP BY o.op_date ORDER BY o.op_date`, f.args);
-  const byProduct = await q(`SELECT i.product_name || CASE WHEN i.wholesale THEN ' (опт)' ELSE '' END AS name, i.wholesale,
+  const byProduct = await q(`SELECT i.product_name || CASE WHEN i.wholesale AND i.product_name !~* 'опт' THEN ' (опт)' ELSE '' END AS name, i.wholesale,
       COALESCE(SUM(CASE WHEN o.type='delivery' THEN i.qty END),0) AS dq,
       COALESCE(SUM(CASE WHEN o.type='return' THEN i.qty END),0) AS rq,
       SUM(CASE WHEN o.type='delivery' THEN i.qty ELSE -i.qty END) AS qty,
@@ -471,7 +472,7 @@ app.get('/api/stats', wrap(async (req, res) => {
 
 app.get('/api/report', wrap(async (req, res) => {
   const f = filters({ from: req.query.from, to: req.query.to, shop_id: req.query.shop_id }, { shopJoin: false });
-  const rows = await q(`SELECT s.id AS shop_id, s.name AS shop_name, i.product_name || CASE WHEN i.wholesale THEN ' (опт)' ELSE '' END AS product_name, i.wholesale,
+  const rows = await q(`SELECT s.id AS shop_id, s.name AS shop_name, i.product_name || CASE WHEN i.wholesale AND i.product_name !~* 'опт' THEN ' (опт)' ELSE '' END AS product_name, i.wholesale,
       SUM(CASE WHEN o.type='delivery' THEN i.qty ELSE -i.qty END) AS qty,
       SUM(CASE WHEN o.type='delivery' THEN i.qty*i.price ELSE -i.qty*i.price END) AS sum
     FROM operation_items i JOIN operations o ON o.id=i.operation_id JOIN shops s ON s.id=o.shop_id ${f.sql}

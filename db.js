@@ -113,6 +113,7 @@ ALTER TABLE operations ADD COLUMN IF NOT EXISTS invoice_no TEXT;
 ALTER TABLE shop_photos ADD COLUMN IF NOT EXISTS invoice_no TEXT;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS wholesale BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE operation_items ADD COLUMN IF NOT EXISTS wholesale BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE TABLE IF NOT EXISTS app_flags (key TEXT PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now());
 -- профили для тех, кто уже вносил записи, и привязка их записей
 INSERT INTO users (name) SELECT DISTINCT ON (lower(created_by)) created_by FROM operations
   WHERE created_by IS NOT NULL AND btrim(created_by) <> '' ON CONFLICT ((lower(name))) DO NOTHING;
@@ -172,6 +173,13 @@ function init() {
     ready = (async () => {
       impl = URL_ ? makePg() : makePglite();
       await impl.exec(SCHEMA);
+      // один раз: товары, которые раньше заводили со словом «опт» в названии, переносим в «Оптом» вместе с их записями
+      const [first] = await impl.query("INSERT INTO app_flags (key) VALUES ('wholesale_by_name') ON CONFLICT DO NOTHING RETURNING key");
+      if (first) {
+        await impl.query("UPDATE products SET wholesale=TRUE WHERE name ~* 'опт'");
+        await impl.query("UPDATE operation_items i SET wholesale=TRUE FROM products p WHERE p.id=i.product_id AND p.wholesale AND NOT i.wholesale");
+        await impl.query("UPDATE operation_items SET wholesale=TRUE WHERE product_id IS NULL AND product_name ~* 'опт'");
+      }
       const [{ c }] = await impl.query('SELECT COUNT(*)::int c FROM products');
       if (!c) {
         const vals = DEFAULT_PRODUCTS.map((_, i) => `($${i * 3 + 1}, $${i * 3 + 2}, $${i * 3 + 3})`).join(',');

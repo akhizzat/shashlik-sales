@@ -52,7 +52,8 @@
   const shopColor = (id) => SHOP_COLORS[(id || 0) % SHOP_COLORS.length];
   // опт: значок у товара и подпись у позиции записи
   const optTag = (w) => (w ? ' <span class="badge b-opt">опт</span>' : '');
-  const itemName = (i) => esc(i.product_name) + (i.wholesale ? ' (опт)' : '');
+  const hasOpt = (n) => /опт/i.test(String(n || ''));
+  const itemName = (i) => esc(i.product_name) + (i.wholesale && !hasOpt(i.product_name) ? ' (опт)' : '');
   const initials = (n) => (String(n || '').match(/[\p{L}\p{N}]+/gu) || ['?']).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
   const I = {
@@ -538,7 +539,7 @@
       const title = TYPES[st.type].name; $('#sumTitle').textContent = title; $('#mSumTitle').textContent = 'Итого · ' + title.toLowerCase();
       if (st.type !== 'payment') {
         const sel = prods.filter((p) => st.qty[p.id] > 0);
-        $('#lines').innerHTML = sel.length ? sel.map((p) => `<div class="ln"><span>${esc(p.name)}${p.wholesale ? ' (опт)' : ''} × ${fmt(st.qty[p.id], 2)}</span><b>${fmt(st.qty[p.id] * st.price[p.id])}</b></div>`).join('')
+        $('#lines').innerHTML = sel.length ? sel.map((p) => `<div class="ln"><span>${esc(p.name)}${p.wholesale && !hasOpt(p.name) ? ' (опт)' : ''} × ${fmt(st.qty[p.id], 2)}</span><b>${fmt(st.qty[p.id] * st.price[p.id])}</b></div>`).join('')
           : '<div class="muted" style="font-size:14px">Выберите количество товаров</div>';
         $$('.prod[data-id]').forEach((el) => {
           const id = el.dataset.id; $('.line-sum', el).textContent = st.qty[id] > 0 ? '= ' + money(st.qty[id] * st.price[id]) : '';
@@ -1110,11 +1111,13 @@
       onMount: (el, close) => {
         const pr = $('input[name=price]', el);
         let wholesale = isOpt;
-        $$('#pfKind button', el).forEach((b) => (b.onclick = () => {
-          wholesale = b.dataset.w === '1';
-          $$('#pfKind button', el).forEach((x) => x.classList.toggle('on', x === b));
-          $('#pfPriceL', el).textContent = `${wholesale ? 'Оптовая цена' : 'Цена'} за 1 порцию, сум *`;
-        }));
+        const setKind = (w) => {
+          wholesale = w;
+          $$('#pfKind button', el).forEach((x) => x.classList.toggle('on', (x.dataset.w === '1') === w));
+          $('#pfPriceL', el).textContent = `${w ? 'Оптовая цена' : 'Цена'} за 1 порцию, сум *`;
+        };
+        $$('#pfKind button', el).forEach((b) => (b.onclick = () => setKind(b.dataset.w === '1')));
+        if (!p) $('input[name=name]', el).addEventListener('input', (e) => { if (hasOpt(e.target.value) && !wholesale) setKind(true); });
         pr.oninput = () => { const raw = pr.value.replace(/\D/g, ''); pr.value = raw ? fmt(Number(raw)) : ''; };
         if (p) $('#pfd', el).onclick = async () => {
           close();
@@ -1182,7 +1185,7 @@
     const onDate = () => { R.from = $('#rf').value; R.to = $('#rt').value; route(); };
     $('#rf').onchange = onDate; $('#rt').onchange = onDate;
     const [data] = await Promise.all([api(`/report?from=${rng.from || ''}&to=${rng.to || ''}`), loadProducts()]); alive(v);
-    const order = (n) => { const i = S.products.findIndex((p) => p.name + (p.wholesale ? ' (опт)' : '') === n); return i < 0 ? 999 : i + (/ \(опт\)$/.test(n) ? 500 : 0); };
+    const order = (n) => { const i = S.products.findIndex((p) => p.name + (p.wholesale && !hasOpt(p.name) ? ' (опт)' : '') === n); return i < 0 ? 999 : i + (S.products[i].wholesale ? 500 : 0); };
     const prodNames = [...new Set(data.rows.map((r) => r.product_name))].sort((a, b) => order(a) - order(b));
     const shops = {};
     data.rows.forEach((r) => { (shops[r.shop_id] ||= { name: r.shop_name, cells: {}, qty: 0, sum: 0, paid: 0 }); shops[r.shop_id].cells[r.product_name] = r; shops[r.shop_id].qty += +r.qty; shops[r.shop_id].sum += +r.sum; });
@@ -1453,7 +1456,7 @@
   function moveRow(m, { withProduct = true, canDelete = true } = {}) {
     const t = MOVES[m.type] || MOVES.in;
     const n = m.type === 'adjust' ? Number(m.qty) : t.sign * Number(m.qty);
-    const what = m.src === 'o' ? `${t.label} · ${esc(m.shop_name || '')}` : (withProduct ? `${t.label} · ${esc(m.product_name)}${m.wholesale ? ' (опт)' : ''}` : t.label);
+    const what = m.src === 'o' ? `${t.label} · ${esc(m.shop_name || '')}` : (withProduct ? `${t.label} · ${esc(m.product_name)}${m.wholesale && !hasOpt(m.product_name) ? ' (опт)' : ''}` : t.label);
     return `<div class="mv ${t.cls}" ${m.op_id ? `data-op="${m.op_id}"` : ''}>
       <div class="mv-ic">${m.type === 'in' || m.type === 'return' ? I.plus : m.type === 'adjust' ? I.edit : m.type === 'delivery' ? I.truck : I.trash}</div>
       <div class="mv-body"><b>${what}</b>${m.note ? `<span class="mv-note">${esc(m.note)}</span>` : ''}
