@@ -640,3 +640,11 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .inv-no-view b { font-size: 15px; }
 .opt-card { margin-top: 16px; }
 .prod.opt.on { border-color: #c084fc; }
+.inv { cursor: default; }
+.inv-img { padding: 0; border: 0; background: none; cursor: zoom-in; display: block; width: 100%; }
+.inv-no-in { padding: 6px 8px; font-size: 13px; font-weight: 800; min-width: 0; }
+.inv .inv-num em { font-style: normal; font-weight: 600; color: var(--faint); }
+.inv-new { display: flex; gap: 10px; padding: 0 20px 14px; flex-wrap: wrap; }
+.inv-new .input { flex: 1 1 200px; font-weight: 700; }
+.inv-new .btn { flex: 0 0 auto; }
+@media (max-width: 920px) { .inv-new { padding: 0 16px 12px; } .inv-new .btn { flex: 1 1 100%; justify-content: center; } }

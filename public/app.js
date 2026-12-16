@@ -998,7 +998,9 @@
     const load = async () => {
       const [s, ops, photos, inv, acts] = await Promise.all([api('/shops/' + id), api('/operations?limit=1000&shop_id=' + id), api(`/shops/${id}/photos`), api(`/shops/${id}/invoices`), api(`/activity?shop_id=${id}&limit=8`)]);
       const invList = inv.photos.map((p) => ({ ...p, fullUrl: (p.src === 'op' ? '/op-photos/' : '/photos/') + p.id,
-        cap: `${p.invoice_no ? '№ ' + p.invoice_no + ' · ' : ''}${p.src === 'op' ? (TYPES[p.op_type]?.name || 'Запись') : 'Накладная'} · ${ddmm(p.src === 'op' ? p.op_date : p.created_at)}` }));
+        cap2: `${p.src === 'op' ? (TYPES[p.op_type]?.name || 'Запись') : 'Накладная'} · ${ddmm(p.src === 'op' ? p.op_date : p.created_at)}` }));
+      const setCap = (p) => (p.cap = (p.invoice_no ? '№ ' + p.invoice_no + ' · ' : '') + p.cap2);
+      invList.forEach(setCap);
       if (!v.isConnected) return;
       const maxP = Math.max(1, ...s.products.map((p) => p.sum));
       v.innerHTML = `
@@ -1037,15 +1039,39 @@
           </div>
         </div>
         <div class="card inv-card"><div class="card-head"><h3>Фото накладных</h3><span class="muted">${inv.total ? `${inv.total} фото${inv.total > invList.length ? ` · показаны последние ${invList.length}` : ''}` : ''}</span></div>
-          <div class="inv-grid">${invList.map((p, i) => `<button type="button" class="inv" data-inv="${i}"><img src="${p.thumb}" alt="Накладная" loading="lazy">${p.invoice_no ? `<b class="inv-num">№ ${esc(p.invoice_no)}</b>` : ''}<span>${esc(p.invoice_no ? p.cap.slice(p.invoice_no.length + 5) : p.cap)}</span></button>`).join('')}
-            <button type="button" class="inv inv-add" id="invAdd">${I.camera}<span>Добавить фото накладной</span></button></div>
-          <div class="muted inv-hint">Здесь собраны накладные магазина и накладные из его записей. Поменять номер или убрать фото: «Изменить» у магазина или у записи.</div>
+          <div class="inv-new"><input class="input" id="invNoNew" maxlength="60" placeholder="№ накладной, например 0157" autocomplete="off">
+            <button type="button" class="btn btn-primary" id="invPick">${I.camera} Добавить фото накладной</button></div>
+          <div class="inv-grid">${invList.map((p, i) => `<div class="inv"><button type="button" class="inv-img" data-inv="${i}"><img src="${p.thumb}" alt="Накладная" loading="lazy"></button>
+            ${p.src === 'shop' ? `<input class="input inv-no-in" data-pid="${p.id}" data-i="${i}" maxlength="60" placeholder="№ накладной" value="${esc(p.invoice_no || '')}" autocomplete="off">`
+              : `<b class="inv-num">${p.invoice_no ? '№ ' + esc(p.invoice_no) : '<em>без номера</em>'}</b>`}
+            <span>${esc(p.cap2)}</span></div>`).join('')}</div>
+          <div class="muted inv-hint">Впишите номер и добавьте фото — номер сохранится вместе с накладной. Номер под фото можно исправить прямо здесь. У накладных из записей номер меняется в самой записи.</div>
         </div>
         <div class="card act-card"><div class="card-head"><h3>Кто что делал</h3><a href="#/activity?shop=${s.id}" class="muted">Вся история →</a></div>
           <div class="act-list" id="shopActs">${activityHtml(acts)}</div></div>`;
       bindActivity($('#shopActs', v), acts);
       $$('[data-inv]', v).forEach((b) => (b.onclick = () => lightbox(invList, +b.dataset.inv)));
-      $('#invAdd', v).onclick = () => invoiceModal(id, load);
+      $('#invPick', v).onclick = async () => {
+        const files = await pickFiles(true);
+        if (!files.length) return;
+        const b = $('#invPick', v), no = $('#invNoNew', v).value.trim();
+        b.disabled = true;
+        let ok = 0;
+        for (let k = 0; k < files.length; k++) {
+          b.textContent = `Загрузка ${k + 1} из ${files.length}…`;
+          try { await api(`/shops/${id}/photos`, { method: 'POST', body: { ...(await preparePhoto(files[k])), kind: 'invoice', invoice_no: no } }); ok++; } catch (err) { toast(err.message, 'err'); }
+        }
+        if (ok) toast((ok === 1 ? 'Накладная добавлена' : `Добавлено фото накладной: ${ok}`) + (no ? ` · № ${no}` : ''));
+        load();
+      };
+      $$('.inv-no-in', v).forEach((inp) => {
+        inp.onkeydown = (e) => { if (e.key === 'Enter') inp.blur(); };
+        inp.onchange = async () => {
+          const p = invList[+inp.dataset.i], no = inp.value.trim();
+          try { await api('/photos/' + inp.dataset.pid, { method: 'PATCH', body: { invoice_no: no } }); p.invoice_no = no; setCap(p); toast(no ? `Номер накладной сохранён: ${no}` : 'Номер накладной убран'); }
+          catch (err) { toast(err.message, 'err'); inp.value = p.invoice_no || ''; }
+        };
+      });
       if (ops.operations.length) { const r = opRows(ops.operations, load, false); $('#hist').innerHTML = r.html; r.bind($('#hist')); }
       $('#edit').onclick = () => shopModal(s, load);
       $$('[data-g]', v).forEach((b) => (b.onclick = () => lightbox(photos, +b.dataset.g)));
@@ -1064,31 +1090,6 @@
       };
     };
     await load();
-  }
-
-  // новая накладная магазина: номер + одно или несколько фото (страницы одной накладной)
-  function invoiceModal(shopId, onDone) {
-    modal({
-      title: 'Добавить накладную',
-      body: `<div class="form-grid">
-        <label class="field full"><span>№ накладной</span><input class="input" id="imNo" maxlength="60" placeholder="Например, 0157" autocomplete="off"></label>
-        <div class="field full"><span>Фото накладной</span><div class="ph-grid" id="imPh"></div>
-          <div class="muted" style="font-size:12.5px">Если в накладной несколько страниц — добавьте все, номер будет у каждой.</div></div>
-      </div>`,
-      foot: `<button class="btn" data-close>Отмена</button><button class="btn btn-primary" id="imSave">Сохранить</button>`,
-      onMount: (el, close) => {
-        const ph = photoEditor($('#imPh', el), { withIcon: true, max: 20, emptyText: 'Фото накладной' });
-        $('#imSave', el).onclick = async () => {
-          if (ph.busy) { toast('Подождите, фото ещё обрабатываются', 'err'); return; }
-          if (!ph.changed) { toast('Добавьте фото накладной', 'err'); return; }
-          const b = $('#imSave', el); b.disabled = true;
-          const failed = await ph.commit(`/shops/${shopId}/photos`, '/photos/', (k, n) => (b.textContent = `Фото ${k} из ${n}…`), { kind: 'invoice', invoice_no: $('#imNo', el).value.trim() });
-          close();
-          toast(failed ? 'Часть фото не загрузилась' : 'Накладная добавлена', failed ? 'err' : 'ok');
-          onDone && onDone();
-        };
-      },
-    });
   }
 
   // ---------- products ----------
