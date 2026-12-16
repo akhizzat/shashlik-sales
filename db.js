@@ -108,6 +108,11 @@ CREATE TABLE IF NOT EXISTS stock_moves (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_sm_prod ON stock_moves (product_id);
+-- номер накладной (к записи и к фото накладной магазина), оптовые товары
+ALTER TABLE operations ADD COLUMN IF NOT EXISTS invoice_no TEXT;
+ALTER TABLE shop_photos ADD COLUMN IF NOT EXISTS invoice_no TEXT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS wholesale BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE operation_items ADD COLUMN IF NOT EXISTS wholesale BOOLEAN NOT NULL DEFAULT FALSE;
 -- профили для тех, кто уже вносил записи, и привязка их записей
 INSERT INTO users (name) SELECT DISTINCT ON (lower(created_by)) created_by FROM operations
   WHERE created_by IS NOT NULL AND btrim(created_by) <> '' ON CONFLICT ((lower(name))) DO NOTHING;

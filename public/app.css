@@ -626,3 +626,17 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .stock-hint b { color: var(--green); }
 .stock-hint.low b { color: #b45309; }
 .stock-hint.bad, .stock-hint.bad b { color: var(--red); font-weight: 700; }
+
+/* ---------- номер накладной и оптовые товары ---------- */
+.b-opt { background: #f3e8ff; color: #7e22ce; font-size: 11px; padding: 2px 7px; vertical-align: middle; margin-left: 4px; }
+.inv-field .inv-no { margin-bottom: 8px; font-weight: 700; }
+.ph-grid.numbered { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
+.ph-item { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ph-no { padding: 7px 9px; font-size: 13px; font-weight: 700; min-width: 0; }
+.ph-grid.numbered .ph-add { aspect-ratio: 1; align-self: start; }
+.lb-cap { position: absolute; bottom: calc(18px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); max-width: calc(100vw - 32px); color: #fff; font-weight: 800; font-size: 15px; background: rgba(255,255,255,.16); padding: 7px 15px; border-radius: 99px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.inv .inv-num { font-size: 13px; font-weight: 800; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: -3px; }
+.op-ph.op-inv { color: #7c2d12; background: var(--accent-soft); }
+.inv-no-view b { font-size: 15px; }
+.opt-card { margin-top: 16px; }
+.prod.opt.on { border-color: #c084fc; }

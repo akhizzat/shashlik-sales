@@ -119,21 +119,24 @@ app.get('/api/products', wrap(async (req, res) => {
 }));
 app.post('/api/products', wrap(async (req, res) => {
   const { name, price, unit } = req.body || {};
+  const wholesale = !!(req.body || {}).wholesale;
   if (!String(name || '').trim()) throw bad('Укажите название');
   if (!(num(price) >= 0)) throw bad('Неверная цена');
-  const [r] = await q(`INSERT INTO products (name, price, unit, sort)
-    VALUES ($1, $2, $3, (SELECT COALESCE(MAX(sort),0)+1 FROM products)) RETURNING id`, [String(name).trim(), num(price), unit || 'порция']);
-  await act(req, 'product.create', { id: r.id, text: `${String(name).trim()} · ${rub(num(price))}` });
+  const [r] = await q(`INSERT INTO products (name, price, unit, wholesale, sort)
+    VALUES ($1, $2, $3, $4, (SELECT COALESCE(MAX(sort),0)+1 FROM products)) RETURNING id`, [String(name).trim(), num(price), unit || 'порция', wholesale]);
+  await act(req, 'product.create', { id: r.id, text: `${String(name).trim()}${wholesale ? ' (опт)' : ''} · ${rub(num(price))}` });
   res.json({ id: r.id });
 }));
 app.put('/api/products/:id', wrap(async (req, res) => {
   const { name, price, unit, active } = req.body || {};
+  const wholesale = !!(req.body || {}).wholesale;
   if (!String(name || '').trim()) throw bad('Укажите название');
   if (!(num(price) >= 0)) throw bad('Неверная цена');
   const pid = intId(req.params.id);
-  const [old] = await q('SELECT name, price, active FROM products WHERE id=$1', [pid]);
-  await q('UPDATE products SET name=$1, price=$2, unit=$3, active=$4 WHERE id=$5', [String(name).trim(), num(price), unit || 'порция', !!active, pid]);
+  const [old] = await q('SELECT name, price, active, wholesale FROM products WHERE id=$1', [pid]);
+  await q('UPDATE products SET name=$1, price=$2, unit=$3, active=$4, wholesale=$5 WHERE id=$6', [String(name).trim(), num(price), unit || 'порция', !!active, wholesale, pid]);
   const ch = [];
+  if (old && !!old.wholesale !== wholesale) ch.push(wholesale ? 'перенесён в «Оптом»' : 'перенесён в обычные товары');
   if (old && old.name !== String(name).trim()) ch.push(`было «${old.name}»`);
   if (old && Number(old.price) !== num(price)) ch.push(`цена ${rub(old.price)} → ${rub(num(price))}`);
   if (old && !!old.active !== !!active) ch.push(active ? 'снова активен' : 'скрыт');
@@ -176,12 +179,12 @@ app.get('/api/shops/:id', wrap(async (req, res) => {
   const shop = rows[0];
   shop.balance = shop.delivered - shop.returned - shop.paid;
   shop.products = await q(`
-    SELECT i.product_name AS name,
+    SELECT i.product_name || CASE WHEN i.wholesale THEN ' (опт)' ELSE '' END AS name,
       SUM(CASE WHEN o.type='delivery' THEN i.qty ELSE 0 END) AS delivered_qty,
       SUM(CASE WHEN o.type='return' THEN i.qty ELSE 0 END) AS returned_qty,
       SUM(CASE WHEN o.type='delivery' THEN i.qty*i.price ELSE -i.qty*i.price END) AS sum
     FROM operation_items i JOIN operations o ON o.id=i.operation_id
-    WHERE o.shop_id=$1 GROUP BY i.product_name ORDER BY sum DESC`, [id]);
+    WHERE o.shop_id=$1 GROUP BY i.product_name, i.wholesale ORDER BY sum DESC`, [id]);
   res.json(shop);
 }));
 function shopFields(b) {
@@ -216,17 +219,18 @@ app.put('/api/shops/:id', wrap(async (req, res) => {
 const isImg = (v, max) => typeof v === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= max;
 const MAX_PHOTOS = 30;
 const photoKind = (v) => (v === 'invoice' ? 'invoice' : 'shop');
+const invNo = (v) => String(v ?? '').trim().slice(0, 60) || null;
 app.get('/api/shops/:id/photos', wrap(async (req, res) => {
-  res.json(await q('SELECT id, thumb, created_by, created_at FROM shop_photos WHERE shop_id=$1 AND kind=$2 ORDER BY id', [intId(req.params.id), photoKind(req.query.kind)]));
+  res.json(await q('SELECT id, thumb, invoice_no, created_by, created_at FROM shop_photos WHERE shop_id=$1 AND kind=$2 ORDER BY id', [intId(req.params.id), photoKind(req.query.kind)]));
 }));
 // все накладные магазина: загруженные в магазин + прикреплённые к его записям (последние 30)
 app.get('/api/shops/:id/invoices', wrap(async (req, res) => {
   const id = intId(req.params.id);
   const rows = await q(`SELECT * FROM (
-      SELECT 'shop' AS src, ph.id, ph.thumb, ph.created_by, ph.created_at, NULL::int AS op_id, NULL::text AS op_type, NULL::date AS op_date
+      SELECT 'shop' AS src, ph.id, ph.thumb, ph.invoice_no, ph.created_by, ph.created_at, NULL::int AS op_id, NULL::text AS op_type, NULL::date AS op_date
         FROM shop_photos ph WHERE ph.shop_id=$1 AND ph.kind='invoice'
       UNION ALL
-      SELECT 'op', op.id, op.thumb, op.created_by, op.created_at, o.id, o.type, o.op_date
+      SELECT 'op', op.id, op.thumb, o.invoice_no, op.created_by, op.created_at, o.id, o.type, o.op_date
         FROM operation_photos op JOIN operations o ON o.id=op.operation_id WHERE o.shop_id=$1
     ) x ORDER BY created_at DESC LIMIT 30`, [id]);
   const [{ c }] = await q(`SELECT (SELECT COUNT(*) FROM shop_photos WHERE shop_id=$1 AND kind='invoice')
@@ -243,9 +247,20 @@ app.post('/api/shops/:id/photos', wrap(async (req, res) => {
   const max = kind === 'invoice' ? 200 : MAX_PHOTOS;
   const [{ c }] = await q('SELECT COUNT(*)::int c FROM shop_photos WHERE shop_id=$1 AND kind=$2', [id, kind]);
   if (c >= max) throw bad(kind === 'invoice' ? `У магазина уже ${max} фото накладных` : `У магазина уже ${max} фото — удалите лишние`);
-  const [r] = await q('INSERT INTO shop_photos (shop_id, icon, thumb, full_img, created_by, kind) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id', [id, icon, thumb, full, req.user, kind]);
-  await act(req, 'photo.add', { id: r.id, shop: id, text: `${kind === 'invoice' ? 'Накладная' : 'Фото магазина'} · ${await shopName(id)}` });
+  const no = kind === 'invoice' ? invNo(req.body.invoice_no) : null;
+  const [r] = await q('INSERT INTO shop_photos (shop_id, icon, thumb, full_img, created_by, kind, invoice_no) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id', [id, icon, thumb, full, req.user, kind, no]);
+  await act(req, 'photo.add', { id: r.id, shop: id, text: `${kind === 'invoice' ? 'Накладная' + (no ? ' № ' + no : '') : 'Фото магазина'} · ${await shopName(id)}` });
   res.json({ id: r.id });
+}));
+// номер накладной у уже загруженного фото накладной магазина
+app.patch('/api/photos/:pid', wrap(async (req, res) => {
+  const pid = intId(req.params.pid);
+  const no = invNo((req.body || {}).invoice_no);
+  const [ph] = await q("SELECT ph.shop_id, ph.invoice_no, s.name FROM shop_photos ph JOIN shops s ON s.id=ph.shop_id WHERE ph.id=$1 AND ph.kind='invoice'", [pid]);
+  if (!ph) return res.status(404).json({ error: 'Фото накладной не найдено' });
+  await q('UPDATE shop_photos SET invoice_no=$1 WHERE id=$2', [no, pid]);
+  if ((ph.invoice_no || null) !== no) await act(req, 'photo.update', { id: pid, shop: ph.shop_id, text: `Накладная · ${ph.name} · номер ${ph.invoice_no ? '«' + ph.invoice_no + '» → ' : ''}${no ? '«' + no + '»' : 'убран'}` });
+  res.json({ ok: true });
 }));
 app.get('/api/photos/:pid', wrap(async (req, res) => {
   const [r] = await q('SELECT id, full_img AS full FROM shop_photos WHERE id=$1', [intId(req.params.pid)]);
@@ -310,7 +325,7 @@ function filters(qs, { shopJoin = true } = {}) {
   if (['delivery', 'return', 'payment'].includes(qs.type)) where.push('o.type=' + p(qs.type));
   if (isDate(qs.from)) where.push('o.op_date>=' + p(qs.from));
   if (isDate(qs.to)) where.push('o.op_date<=' + p(qs.to));
-  if (qs.q && shopJoin) { const l = p('%' + qs.q + '%'); where.push(`(s.name ILIKE ${l} OR o.note ILIKE ${l} OR o.created_by ILIKE ${l})`); }
+  if (qs.q && shopJoin) { const l = p('%' + qs.q + '%'); where.push(`(s.name ILIKE ${l} OR o.note ILIKE ${l} OR o.created_by ILIKE ${l} OR o.invoice_no ILIKE ${l})`); }
   return { sql: where.length ? ' WHERE ' + where.join(' AND ') : '', and: where.length ? ' AND ' + where.join(' AND ') : '', args, p };
 }
 async function attachItems(ops) {
@@ -361,27 +376,32 @@ async function saveOperation(req, id) {
   } else {
     items = (b.items || []).filter((i) => num(i.qty) > 0).map((i) => ({
       product_id: Number(i.product_id) || null, product_name: String(i.product_name || '').trim().slice(0, 120),
-      qty: Math.round(num(i.qty) * 100) / 100, price: Math.round(num(i.price) * 100) / 100,
+      qty: Math.round(num(i.qty) * 100) / 100, price: Math.round(num(i.price) * 100) / 100, wholesale: !!i.wholesale,
     }));
     if (!items.length) throw bad('Добавьте хотя бы один товар');
     if (items.some((i) => !i.product_name || !(i.price >= 0))) throw bad('Проверьте товары и цены');
     amount = items.reduce((s, i) => s + i.qty * i.price, 0);
+    // опт или нет — берём из карточки товара; у товаров без карточки — как прислали
+    const ids = items.map((i) => i.product_id).filter(Boolean);
+    const wm = Object.fromEntries((ids.length ? await q('SELECT id, wholesale FROM products WHERE id = ANY($1::int[])', [ids]) : []).map((r) => [r.id, r.wholesale]));
+    items.forEach((i) => { if (i.product_id in wm) i.wholesale = !!wm[i.product_id]; });
   }
-  const vals = [intId(b.shop_id), b.type, b.op_date, amount, b.type === 'payment' ? (b.method || 'Наличные') : null, String(b.note || '').trim() || null];
-  const [old] = id ? await q('SELECT o.type, o.amount, o.shop_id, o.op_date, s.name FROM operations o JOIN shops s ON s.id=o.shop_id WHERE o.id=$1', [id]) : [];
+  const invoiceNo = invNo(b.invoice_no);
+  const vals = [intId(b.shop_id), b.type, b.op_date, amount, b.type === 'payment' ? (b.method || 'Наличные') : null, String(b.note || '').trim() || null, invoiceNo];
+  const [old] = id ? await q('SELECT o.type, o.amount, o.shop_id, o.op_date, o.invoice_no, s.name FROM operations o JOIN shops s ON s.id=o.shop_id WHERE o.id=$1', [id]) : [];
   const saved = await db.tx(async (t) => {
     if (id) {
-      const r = await t.query('UPDATE operations SET shop_id=$1, type=$2, op_date=$3, amount=$4, method=$5, note=$6, updated_at=now(), updated_by=$8, updated_by_id=$9 WHERE id=$7 RETURNING id', [...vals, id, req.user, req.uid]);
+      const r = await t.query('UPDATE operations SET shop_id=$1, type=$2, op_date=$3, amount=$4, method=$5, note=$6, invoice_no=$7, updated_at=now(), updated_by=$9, updated_by_id=$10 WHERE id=$8 RETURNING id', [...vals, id, req.user, req.uid]);
       if (!r.length) throw Object.assign(new Error('Запись не найдена'), { status: 404 });
       await t.query('DELETE FROM operation_items WHERE operation_id=$1', [id]);
     } else {
-      const [r] = await t.query('INSERT INTO operations (shop_id, type, op_date, amount, method, note, created_by, created_by_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id', [...vals, req.user, req.uid]);
+      const [r] = await t.query('INSERT INTO operations (shop_id, type, op_date, amount, method, note, invoice_no, created_by, created_by_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id', [...vals, req.user, req.uid]);
       id = r.id;
     }
     if (items.length) {
-      const ph = items.map((_, k) => `($1, $${k * 4 + 2}, $${k * 4 + 3}, $${k * 4 + 4}, $${k * 4 + 5})`).join(',');
-      await t.query(`INSERT INTO operation_items (operation_id, product_id, product_name, qty, price) VALUES ${ph}`,
-        [id, ...items.flatMap((i) => [i.product_id, i.product_name, i.qty, i.price])]);
+      const ph = items.map((_, k) => `($1, $${k * 5 + 2}, $${k * 5 + 3}, $${k * 5 + 4}, $${k * 5 + 5}, $${k * 5 + 6})`).join(',');
+      await t.query(`INSERT INTO operation_items (operation_id, product_id, product_name, qty, price, wholesale) VALUES ${ph}`,
+        [id, ...items.flatMap((i) => [i.product_id, i.product_name, i.qty, i.price, i.wholesale])]);
     }
     return id;
   });
@@ -389,8 +409,11 @@ async function saveOperation(req, id) {
   const parts = [RU_TYPE[b.type], shopRow.name, rub(amount)];
   if (items.length) parts.push(`${Math.round(qty * 100) / 100} шт`);
   if (b.type === 'payment') parts.push(vals[4]);
+  if (items.some((i) => i.wholesale)) parts.push('опт');
+  if (invoiceNo) parts.push('накладная № ' + invoiceNo);
   if (old) {
     const ch = [];
+    if ((old.invoice_no || null) !== invoiceNo) ch.push(old.invoice_no ? `был № накладной «${old.invoice_no}»` : 'добавлен № накладной');
     if (Number(old.amount) !== amount) ch.push(`было ${rub(old.amount)}`);
     if (old.type !== b.type) ch.push(`был тип «${RU_TYPE[old.type]}»`);
     if (old.shop_id !== shopRow.id) ch.push(`был магазин «${old.name}»`);
@@ -425,7 +448,7 @@ app.get('/api/stats', wrap(async (req, res) => {
       SUM(CASE WHEN type='delivery' THEN amount WHEN type='return' THEN -amount ELSE 0 END) AS sales,
       SUM(CASE WHEN type='payment' THEN amount ELSE 0 END) AS paid
     FROM operations o ${f.sql} GROUP BY o.op_date ORDER BY o.op_date`, f.args);
-  const byProduct = await q(`SELECT i.product_name AS name,
+  const byProduct = await q(`SELECT i.product_name || CASE WHEN i.wholesale THEN ' (опт)' ELSE '' END AS name, i.wholesale,
       COALESCE(SUM(CASE WHEN o.type='delivery' THEN i.qty END),0) AS dq,
       COALESCE(SUM(CASE WHEN o.type='return' THEN i.qty END),0) AS rq,
       SUM(CASE WHEN o.type='delivery' THEN i.qty ELSE -i.qty END) AS qty,
@@ -433,7 +456,7 @@ app.get('/api/stats', wrap(async (req, res) => {
       COUNT(DISTINCT CASE WHEN o.type='delivery' THEN o.shop_id END)::int AS shops
     FROM operation_items i JOIN operations o ON o.id=i.operation_id
       LEFT JOIN products p ON p.id=i.product_id ${f.sql}
-    GROUP BY i.product_name ORDER BY MIN(COALESCE(p.sort,9999)), MIN(COALESCE(p.id,999999)), i.product_name`, f.args);
+    GROUP BY i.product_name, i.wholesale ORDER BY i.wholesale, MIN(COALESCE(p.sort,9999)), MIN(COALESCE(p.id,999999)), i.product_name`, f.args);
   const byShop = await q(`SELECT s.id, s.name,
       COALESCE(SUM(CASE WHEN o.type='delivery' THEN o.amount WHEN o.type='return' THEN -o.amount ELSE 0 END),0) AS sales,
       COALESCE(SUM(CASE WHEN o.type='payment' THEN o.amount ELSE 0 END),0) AS paid
@@ -448,11 +471,11 @@ app.get('/api/stats', wrap(async (req, res) => {
 
 app.get('/api/report', wrap(async (req, res) => {
   const f = filters({ from: req.query.from, to: req.query.to, shop_id: req.query.shop_id }, { shopJoin: false });
-  const rows = await q(`SELECT s.id AS shop_id, s.name AS shop_name, i.product_name,
+  const rows = await q(`SELECT s.id AS shop_id, s.name AS shop_name, i.product_name || CASE WHEN i.wholesale THEN ' (опт)' ELSE '' END AS product_name, i.wholesale,
       SUM(CASE WHEN o.type='delivery' THEN i.qty ELSE -i.qty END) AS qty,
       SUM(CASE WHEN o.type='delivery' THEN i.qty*i.price ELSE -i.qty*i.price END) AS sum
     FROM operation_items i JOIN operations o ON o.id=i.operation_id JOIN shops s ON s.id=o.shop_id ${f.sql}
-    GROUP BY s.id, i.product_name ORDER BY s.name`, f.args);
+    GROUP BY s.id, i.product_name, i.wholesale ORDER BY s.name`, f.args);
   const payments = await q(`SELECT o.shop_id, s.name AS shop_name, SUM(o.amount) AS paid FROM operations o JOIN shops s ON s.id=o.shop_id
     WHERE o.type='payment' ${f.and} GROUP BY o.shop_id, s.name`, f.args);
   res.json({ rows, payments });
@@ -518,7 +541,7 @@ const qn = (n) => Math.round(Number(n) * 100) / 100;
 async function stockState(db = { query: q }) {
   const [{ start }] = await db.query('SELECT MIN(created_at) AS start FROM stock_moves');
   const rows = await db.query(`
-    SELECT p.id, p.name, p.unit, p.active,
+    SELECT p.id, p.name, p.unit, p.active, p.wholesale,
       COALESCE((SELECT SUM(qty) FROM stock_moves m WHERE m.product_id=p.id AND m.type='in'),0) AS received,
       COALESCE((SELECT SUM(qty) FROM stock_moves m WHERE m.product_id=p.id AND m.type='writeoff'),0) AS written_off,
       COALESCE((SELECT SUM(qty) FROM stock_moves m WHERE m.product_id=p.id AND m.type='adjust'),0) AS adjusted,
@@ -527,7 +550,7 @@ async function stockState(db = { query: q }) {
       COALESCE((SELECT SUM(i.qty) FROM operation_items i JOIN operations o ON o.id=i.operation_id
         WHERE i.product_id=p.id AND o.type='return' AND ($1::timestamptz IS NULL OR o.created_at >= $1::timestamptz)),0) AS returned,
       (SELECT MAX(move_date)::text FROM stock_moves m WHERE m.product_id=p.id AND m.type='in') AS last_in
-    FROM products p ORDER BY p.active DESC, p.sort, p.id`, [start]);
+    FROM products p ORDER BY p.active DESC, p.wholesale, p.sort, p.id`, [start]);
   rows.forEach((r) => { r.left = qn(r.received - r.shipped + r.returned - r.written_off + r.adjusted); });
   return { start, products: rows };
 }
@@ -538,6 +561,7 @@ app.get('/api/stock', wrap(async (req, res) => {
   const st = await stockState();
   const moves = await q(`SELECT m.*, m.move_date::text AS move_date, p.name AS product_name FROM stock_moves m JOIN products p ON p.id=m.product_id
     ORDER BY m.id DESC LIMIT 40`);
+  moves.forEach((m) => { const pr = st.products.find((x) => x.id === m.product_id); m.wholesale = !!(pr && pr.wholesale); });
   res.json({ ...st, moves });
 }));
 app.get('/api/stock/:pid', wrap(async (req, res) => {

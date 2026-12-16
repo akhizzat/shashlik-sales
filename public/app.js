@@ -50,6 +50,9 @@
   };
   const SHOP_COLORS = ['#ea580c', '#0891b2', '#7c3aed', '#16a34a', '#db2777', '#ca8a04', '#2563eb', '#dc2626', '#0d9488', '#9333ea'];
   const shopColor = (id) => SHOP_COLORS[(id || 0) % SHOP_COLORS.length];
+  // опт: значок у товара и подпись у позиции записи
+  const optTag = (w) => (w ? ' <span class="badge b-opt">опт</span>' : '');
+  const itemName = (i) => esc(i.product_name) + (i.wholesale ? ' (опт)' : '');
   const initials = (n) => (String(n || '').match(/[\p{L}\p{N}]+/gu) || ['?']).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
   const I = {
@@ -125,7 +128,7 @@
     'op.create': ['Новая запись', 'add'], 'op.update': ['Изменена запись', 'edit'], 'op.delete': ['Удалена запись', 'del'],
     'shop.create': ['Добавлен магазин', 'add'], 'shop.update': ['Изменён магазин', 'edit'], 'shop.delete': ['Удалён магазин', 'del'],
     'product.create': ['Добавлен товар', 'add'], 'product.update': ['Изменён товар', 'edit'], 'product.delete': ['Удалён товар', 'del'],
-    'photo.add': ['Добавлено фото', 'add'], 'photo.delete': ['Удалено фото', 'del'],
+    'photo.add': ['Добавлено фото', 'add'], 'photo.delete': ['Удалено фото', 'del'], 'photo.update': ['Изменён № накладной', 'edit'],
     login: ['Вход на сайт', 'login'], profile: ['Изменён профиль', 'edit'], 'user.delete': ['Удалён профиль', 'del'],
     'stock.in': ['Приход на склад', 'add'], 'stock.writeoff': ['Списание со склада', 'del'], 'stock.count': ['Пересчёт склада', 'edit'], 'stock.delete': ['Удалена запись склада', 'del'],
   };
@@ -412,7 +415,7 @@
       date: op ? op.op_date.slice(0, 10) : today(),
       qty: {}, price: {}, extra: [],
       amount: op && op.type === 'payment' ? op.amount : '',
-      method: op?.method || 'Наличные', note: op?.note || '',
+      method: op?.method || 'Наличные', note: op?.note || '', invoice_no: op?.invoice_no || '',
     };
     const prods = S.products.filter((p) => p.active || (op && op.items.some((i) => i.product_id === p.id)));
     prods.forEach((p) => (st.price[p.id] = p.price));
@@ -444,8 +447,10 @@
           <div id="goods"></div>
           <div id="payment"></div>
           <div class="card card-pad"><label class="field"><span>Комментарий</span><textarea class="input" id="note" placeholder="Необязательно">${esc(st.note)}</textarea></label>
-            <div class="field" style="margin-top:14px"><span>Фото накладной</span><div class="ph-grid" id="opph"></div>
-              <div class="muted" style="font-size:12.5px">Сфотографируйте накладную или чек — фото сохранится вместе с этой записью</div></div>
+            <div class="field inv-field" style="margin-top:14px"><span>Накладная</span>
+              <input class="input inv-no" id="invNo" maxlength="60" placeholder="№ накладной, например 0157" value="${esc(st.invoice_no)}" autocomplete="off">
+              <div class="ph-grid" id="opph"></div>
+              <div class="muted" style="font-size:12.5px">Впишите номер накладной и сфотографируйте её — номер и фото сохранятся вместе с этой записью</div></div>
             <div class="field" style="margin-top:14px"><span>Фото магазина</span><div class="ph-grid" id="opshph"></div>
               <div class="muted" style="font-size:12.5px">Фото самого магазина — сохранятся в карточке выбранного магазина</div></div></div>
           <div class="hide-d" style="display:flex;gap:10px">${op ? `<button class="btn btn-danger btn-lg" id="delM">${I.trash}</button>` : ''}</div>
@@ -466,24 +471,32 @@
     $('#goBack').onclick = goBack;
     const goods = $('#goods'), payEl = $('#payment');
     const renderGoods = () => {
-      goods.innerHTML = `<div class="card card-pad"><div class="row" style="margin-bottom:14px"><h3 style="font-size:16px">Товары</h3><span class="spacer"></span><button type="button" class="btn btn-sm" id="addProd">${I.plus} Новый товар</button></div>
-        <div class="muted" style="font-size:12.5px;margin:-8px 0 12px">Цену можно изменить прямо в карточке товара</div>
-        <div class="prod-grid">${prods.map((p) => `
-          <div class="prod ${st.qty[p.id] > 0 ? 'on' : ''}" data-id="${p.id}">
-            <div class="info"><div class="nm">${esc(p.name)}</div><div class="pr"><input type="text" inputmode="numeric" class="pin" value="${fmt(st.price[p.id])}"> сум</div>${hasStock(p.id) ? '<div class="stock-hint"></div>' : ''}</div>
+      const card = (p) => `
+          <div class="prod ${p.wholesale ? 'opt ' : ''}${st.qty[p.id] > 0 ? 'on' : ''}" data-id="${p.id}">
+            <div class="info"><div class="nm">${esc(p.name)}${optTag(p.wholesale)}</div><div class="pr"><input type="text" inputmode="numeric" class="pin" value="${fmt(st.price[p.id])}"> сум</div>${hasStock(p.id) ? '<div class="stock-hint"></div>' : ''}</div>
             <div class="stepper"><button type="button" data-k="-1">−</button><input type="text" inputmode="decimal" class="q" value="${st.qty[p.id] || ''}" placeholder="0"><button type="button" data-k="1">+</button></div>
             <div class="line-sum"></div>
-          </div>`).join('')}
-          ${st.extra.map((x, i) => `<div class="prod on"><div class="info"><div class="nm">${esc(x.product_name)}</div><div class="pr">${fmt(x.price)} сум · ${fmt(x.qty, 2)} шт (архив)</div></div></div>`).join('')}
+          </div>`;
+      const retail = prods.filter((p) => !p.wholesale), opt = prods.filter((p) => p.wholesale);
+      goods.innerHTML = `<div class="card card-pad"><div class="row" style="margin-bottom:14px"><h3 style="font-size:16px">Товары</h3><span class="spacer"></span><button type="button" class="btn btn-sm" id="addProd">${I.plus} Новый товар</button></div>
+        <div class="muted" style="font-size:12.5px;margin:-8px 0 12px">Цену можно изменить прямо в карточке товара</div>
+        <div class="prod-grid">${retail.map(card).join('')}
+          ${st.extra.map((x) => `<div class="prod on"><div class="info"><div class="nm">${itemName(x)}</div><div class="pr">${fmt(x.price)} сум · ${fmt(x.qty, 2)} шт (архив)</div></div></div>`).join('')}
         </div>
-        ${prods.length ? '' : '<div class="empty">Нет товаров. Добавьте в разделе «Товары и цены».</div>'}</div>`;
-      $('#addProd').onclick = () => productModal(null, (id) => {
+        ${retail.length || st.extra.length ? '' : '<div class="empty">Нет обычных товаров. Добавьте в разделе «Товары и цены».</div>'}</div>
+        <div class="card card-pad opt-card"><div class="row" style="margin-bottom:${opt.length ? 14 : 0}px"><h3 style="font-size:16px">Оптом</h3><span class="badge b-opt">опт</span><span class="spacer"></span><button type="button" class="btn btn-sm" id="addOpt">${I.plus} Оптовый товар</button></div>
+          ${opt.length ? `<div class="muted" style="font-size:12.5px;margin:-8px 0 12px">Товары, которые отдаются оптом — со своей оптовой ценой</div><div class="prod-grid">${opt.map(card).join('')}</div>`
+            : '<div class="muted" style="font-size:12.5px;margin-top:8px">Оптовых товаров пока нет — добавьте кнопкой справа или в «Товары и цены»</div>'}</div>`;
+      const onNew = (id) => {
         const np = S.products.find((x) => x.id === id);
         if (!np) return;
-        prods.push(np); st.price[np.id] = np.price; st.qty[np.id] = 1;
+        if (!prods.includes(np)) prods.push(np);
+        st.price[np.id] = np.price; st.qty[np.id] = 1;
         renderGoods(); update();
         const el = $(`.prod[data-id="${np.id}"]`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      });
+      };
+      $('#addProd').onclick = () => productModal(null, onNew);
+      $('#addOpt').onclick = () => productModal(null, onNew, { wholesale: true });
       $$('.prod[data-id]', goods).forEach((el) => {
         const id = el.dataset.id; const q = $('.q', el); const pi = $('.pin', el);
         const setQ = (val) => {
@@ -525,7 +538,7 @@
       const title = TYPES[st.type].name; $('#sumTitle').textContent = title; $('#mSumTitle').textContent = 'Итого · ' + title.toLowerCase();
       if (st.type !== 'payment') {
         const sel = prods.filter((p) => st.qty[p.id] > 0);
-        $('#lines').innerHTML = sel.length ? sel.map((p) => `<div class="ln"><span>${esc(p.name)} × ${fmt(st.qty[p.id], 2)}</span><b>${fmt(st.qty[p.id] * st.price[p.id])}</b></div>`).join('')
+        $('#lines').innerHTML = sel.length ? sel.map((p) => `<div class="ln"><span>${esc(p.name)}${p.wholesale ? ' (опт)' : ''} × ${fmt(st.qty[p.id], 2)}</span><b>${fmt(st.qty[p.id] * st.price[p.id])}</b></div>`).join('')
           : '<div class="muted" style="font-size:14px">Выберите количество товаров</div>';
         $$('.prod[data-id]').forEach((el) => {
           const id = el.dataset.id; $('.line-sum', el).textContent = st.qty[id] > 0 ? '= ' + money(st.qty[id] * st.price[id]) : '';
@@ -571,6 +584,7 @@
     $('#date').onchange = (e) => (st.date = e.target.value);
     $$('[data-d]').forEach((c) => (c.onclick = () => { st.date = addDays(today(), Number(c.dataset.d)); $('#date').value = st.date; }));
     $('#note').oninput = (e) => (st.note = e.target.value);
+    $('#invNo').oninput = (e) => (st.invoice_no = e.target.value);
     $('#addShop').onclick = () => shopModal(null, async (id) => {
       await loadShops(); st.shop_id = id;
       $('#shop').innerHTML = '<option value="">— выберите магазин —</option>' + S.shops.filter((s) => s.active).map((s) => `<option value="${s.id}" ${s.id == id ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
@@ -580,11 +594,11 @@
     const save = async () => {
       if (!st.shop_id) { toast('Выберите магазин', 'err'); $('#shop').focus(); return; }
       if (!st.date) { toast('Укажите дату', 'err'); return; }
-      const body = { type: st.type, shop_id: Number(st.shop_id), op_date: st.date, note: st.note };
+      const body = { type: st.type, shop_id: Number(st.shop_id), op_date: st.date, note: st.note, invoice_no: st.invoice_no.trim() };
       if (st.type === 'payment') { body.amount = st.amount; body.method = st.method; if (!(st.amount > 0)) { toast('Введите сумму', 'err'); $('#amount').focus(); return; } }
       else {
-        body.items = prods.filter((p) => st.qty[p.id] > 0).map((p) => ({ product_id: p.id, product_name: p.name, qty: st.qty[p.id], price: st.price[p.id] }))
-          .concat(st.extra.map((x) => ({ product_id: x.product_id, product_name: x.product_name, qty: x.qty, price: x.price })));
+        body.items = prods.filter((p) => st.qty[p.id] > 0).map((p) => ({ product_id: p.id, product_name: p.name, qty: st.qty[p.id], price: st.price[p.id], wholesale: !!p.wholesale }))
+          .concat(st.extra.map((x) => ({ product_id: x.product_id, product_name: x.product_name, qty: x.qty, price: x.price, wholesale: !!x.wholesale })));
         if (!body.items.length) { toast('Укажите количество хотя бы одного товара', 'err'); return; }
       }
       if (opPh.busy || (shopPh && shopPh.busy)) { toast('Подождите, фото ещё обрабатываются', 'err'); return; }
@@ -631,10 +645,11 @@
       body: `<div class="stack" style="gap:10px">
         <div class="row-wrap"><span class="badge ${TYPES[o.type].badge}">${TYPES[o.type].name}</span><b>${esc(o.shop_name)}</b><span class="muted">${dateHuman(o.op_date, true)}</span></div>
         ${items.length ? `<div class="detail-items"><table class="tbl"><thead><tr><th>Товар</th><th class="r">Кол-во</th><th class="r">Цена</th><th class="r">Сумма</th></tr></thead><tbody>
-          ${items.map((i) => `<tr><td>${esc(i.product_name)}</td><td class="r">${fmt(i.qty, 2)}</td><td class="r">${fmt(i.price)}</td><td class="r"><b>${fmt(i.qty * i.price)}</b></td></tr>`).join('')}
+          ${items.map((i) => `<tr><td>${esc(i.product_name)}${optTag(i.wholesale)}</td><td class="r">${fmt(i.qty, 2)}</td><td class="r">${fmt(i.price)}</td><td class="r"><b>${fmt(i.qty * i.price)}</b></td></tr>`).join('')}
           </tbody><tfoot><tr><td>Итого</td><td class="r">${fmt(items.reduce((s, i) => s + +i.qty, 0), 2)}</td><td></td><td class="r">${fmt(o.amount)}</td></tr></tfoot></table></div>` : ''}
         ${o.method ? `<div><span class="muted">Способ:</span> <b>${esc(o.method)}</b></div>` : ''}
         ${o.note ? `<div><span class="muted">Комментарий:</span> ${esc(o.note)}</div>` : ''}
+        ${o.invoice_no ? `<div class="inv-no-view"><span class="muted">№ накладной:</span> <b>${esc(o.invoice_no)}</b></div>` : ''}
         ${o.photo_count ? `<div><div class="muted" style="font-size:13px;font-weight:700;margin-bottom:6px">Фото накладной</div><div class="ph-grid ro" id="mph">${'<div class="ph-tile ph-wait">Загрузка…</div>'.repeat(Math.min(o.photo_count, 4))}</div></div>` : ''}
         <div class="authors">
           <a href="#/user/${o.created_by_id || 0}" class="author" data-close>${uAva(o.created_by_id, o.created_by, 'sm')}<div><small>${o.type === 'payment' ? 'Принял(а) оплату' : o.type === 'return' ? 'Оформил(а) возврат' : 'Отгрузил(а)'}</small><b>${esc(o.created_by || '—')}</b><span>${esc(tsLocal(o.created_at))}</span></div></a>
@@ -644,7 +659,7 @@
       foot: `<button class="btn btn-danger" id="mdel">${I.trash} Удалить</button><span class="spacer"></span><a class="btn btn-dark" href="#/new?edit=${o.id}" data-close>${I.edit} Изменить</a>`,
       onMount: (el, close) => {
         if (o.photo_count) api(`/operations/${o.id}/photos`).then((r) => {
-          const list = r.map((p) => ({ ...p, fullUrl: '/op-photos/' + p.id }));
+          const list = r.map((p) => ({ ...p, fullUrl: '/op-photos/' + p.id, cap: o.invoice_no ? 'Накладная № ' + o.invoice_no : '' }));
           const box = $('#mph', el); if (!box) return;
           box.innerHTML = list.map((p, i) => `<div class="ph-tile" data-i="${i}"><img src="${p.thumb}" alt="Фото накладной"></div>`).join('');
           $$('[data-i]', box).forEach((t) => (t.onclick = () => lightbox(list, +t.dataset.i)));
@@ -670,8 +685,8 @@
         <div class="op" data-op="${o.id}">
           <div class="op-ic ${o.type}">${typeIcon(o.type)}</div>
           <div class="op-body"><div class="t">${showShop ? esc(o.shop_name) : TYPES[o.type].name}${showShop ? `<span class="badge ${TYPES[o.type].badge}">${TYPES[o.type].name}</span>` : ''}</div>
-            <div class="d">${o.type === 'payment' ? esc(o.method || '') : o.items.map((i) => `${esc(i.product_name)} × ${fmt(i.qty, 2)}`).join(', ')}${o.note ? ' · ' + esc(o.note) : ''}</div>
-            ${o.type === 'payment' || !o.items.length ? '' : `<div class="op-qty ${o.type}">${o.type === 'return' ? 'Возвращено' : 'Всего'}: <b>${fmt(o.items.reduce((a, i) => a + +i.qty, 0), 2)} шт</b></div>`}${o.photo_count ? ` <span class="op-ph">${I.camera}${o.photo_count}</span>` : ''}
+            <div class="d">${o.type === 'payment' ? esc(o.method || '') : o.items.map((i) => `${itemName(i)} × ${fmt(i.qty, 2)}`).join(', ')}${o.note ? ' · ' + esc(o.note) : ''}</div>
+            ${o.type === 'payment' || !o.items.length ? '' : `<div class="op-qty ${o.type}">${o.type === 'return' ? 'Возвращено' : 'Всего'}: <b>${fmt(o.items.reduce((a, i) => a + +i.qty, 0), 2)} шт</b></div>`}${o.invoice_no ? ` <span class="op-ph op-inv">накл. № ${esc(o.invoice_no)}</span>` : ''}${o.photo_count ? ` <span class="op-ph">${I.camera}${o.photo_count}</span>` : ''}
             <div class="op-who">${uAva(o.created_by_id, o.created_by, 'xs')}<span>${esc(o.created_by || '—')} · ${hhmm(o.created_at)}${o.updated_by ? ` · изм. ${esc(o.updated_by)}` : ''}</span></div></div>
           <div class="op-amt ${o.type}">${o.type === 'delivery' ? '' : o.type === 'return' ? '−' : '+'}${money(o.amount)}</div>
         </div>`).join('')}</div></div>`;
@@ -689,7 +704,7 @@
       <div class="page-head"><div><h1>Журнал</h1><div class="sub">Все отгрузки, возвраты и оплаты</div></div>
         <div class="row"><button class="btn hide-m" id="csv">${I.dl} CSV</button><a href="#/new" class="btn btn-primary">${I.plus} Добавить</a></div></div>
       <div class="card filters">
-        <input class="input f-search" id="fq" placeholder="Поиск: магазин, комментарий, автор" value="${esc(J.q)}">
+        <input class="input f-search" id="fq" placeholder="Поиск: магазин, № накладной, комментарий, автор" value="${esc(J.q)}">
         <select class="input" id="fs"><option value="">Все магазины</option>${S.shops.map((s) => `<option value="${s.id}" ${J.shop_id == s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
         <select class="input" id="ft"><option value="">Все типы</option>${Object.entries(TYPES).map(([k, t]) => `<option value="${k}" ${J.type === k ? 'selected' : ''}>${t.many}</option>`).join('')}</select>
         <select class="input" id="fu"><option value="">Все сотрудники</option>${S.usersList.map((u) => `<option value="${u.id}" ${J.user_id == u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>
@@ -720,10 +735,10 @@
       if (last.operations.length >= 500) { // на экране только 500 — для файла берём всё по фильтрам
         try { all = await api('/operations?limit=2000&' + new URLSearchParams(Object.entries(J).filter(([, x]) => x)).toString()); } catch (e) { toast(e.message, 'err'); return; }
       }
-      const rows = [['ID', 'Дата', 'Тип', 'Магазин', 'Товар', 'Кол-во', 'Цена', 'Сумма', 'Способ', 'Комментарий', 'Автор']];
+      const rows = [['ID', 'Дата', 'Тип', 'Магазин', '№ накладной', 'Товар', 'Опт', 'Кол-во', 'Цена', 'Сумма', 'Способ', 'Комментарий', 'Автор']];
       all.operations.forEach((o) => {
-        if (o.items.length) o.items.forEach((i) => rows.push([o.id, o.op_date.slice(0, 10), TYPES[o.type].name, o.shop_name, i.product_name, i.qty, i.price, i.qty * i.price, '', o.note || '', o.created_by || '']));
-        else rows.push([o.id, o.op_date.slice(0, 10), TYPES[o.type].name, o.shop_name, '', '', '', o.amount, o.method || '', o.note || '', o.created_by || '']);
+        if (o.items.length) o.items.forEach((i) => rows.push([o.id, o.op_date.slice(0, 10), TYPES[o.type].name, o.shop_name, o.invoice_no || '', i.product_name, i.wholesale ? 'опт' : '', i.qty, i.price, i.qty * i.price, '', o.note || '', o.created_by || '']));
+        else rows.push([o.id, o.op_date.slice(0, 10), TYPES[o.type].name, o.shop_name, o.invoice_no || '', '', '', '', '', o.amount, o.method || '', o.note || '', o.created_by || '']);
       });
       downloadCsv('журнал.csv', rows);
     };
@@ -796,7 +811,7 @@
     const el = document.createElement('div');
     el.className = 'lb';
     el.innerHTML = `<img class="lb-img" alt=""><button class="lb-x" aria-label="Закрыть">${I.x}</button>
-      ${items.length > 1 ? '<button class="lb-nav prev" aria-label="Назад">‹</button><button class="lb-nav next" aria-label="Дальше">›</button><div class="lb-count"></div>' : ''}`;
+      ${items.length > 1 ? '<button class="lb-nav prev" aria-label="Назад">‹</button><button class="lb-nav next" aria-label="Дальше">›</button><div class="lb-count"></div>' : ''}<div class="lb-cap"></div>`;
     document.body.appendChild(el);
     const prevOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden';
     const img = $('.lb-img', el);
@@ -804,6 +819,7 @@
       const it = items[i];
       img.src = it.full || it.thumb;
       if (items.length > 1) $('.lb-count', el).textContent = `${i + 1} / ${items.length}`;
+      const cap = it.cap || (it.no ? 'Накладная № ' + it.no : ''); $('.lb-cap', el).textContent = cap; $('.lb-cap', el).hidden = !cap;
       if (!it.full && it.id) {
         try { const r = await api(it.fullUrl || '/photos/' + it.id); it.full = r.full; if (items[i] === it && el.isConnected) img.src = r.full; } catch { /* остаётся превью */ }
       }
@@ -830,40 +846,49 @@
     return close;
   }
   // редактор набора фото: показывает, добавляет (кнопка или перетаскивание), убирает; сохраняет через commit()
-  function photoEditor(box, { load, max = 30, withIcon = false, emptyText = 'Добавить фото' } = {}) {
+  // numbered: у каждого фото своё поле «№ накладной», изменения номера у загруженных фото уходят PATCH на numbered + id
+  function photoEditor(box, { load, max = 30, withIcon = false, emptyText = 'Добавить фото', numbered = '' } = {}) {
     const ph = { list: [], removed: [], busy: 0, loading: !!load };
+    if (numbered) box.classList.add('numbered');
     const add = async (files) => {
       for (const f of files) {
         if (ph.list.length + ph.busy >= max) { toast(`Не больше ${max} фото`, 'err'); break; }
         ph.busy++; render();
-        try { const p = await preparePhoto(f, withIcon); ph.list.push({ pending: p, thumb: p.thumb, full: p.full }); } catch (err) { toast(err.message, 'err'); }
+        try { const p = await preparePhoto(f, withIcon); ph.list.push({ pending: p, thumb: p.thumb, full: p.full, no: '' }); } catch (err) { toast(err.message, 'err'); }
         ph.busy--; render();
       }
     };
     const render = () => {
       if (!box.isConnected && ph.list.length) return;
-      box.innerHTML = ph.list.map((p, i) => `<div class="ph-tile" data-i="${i}"><img src="${p.thumb}" alt=""><button type="button" class="ph-del" data-del="${i}" aria-label="Убрать фото">${I.x}</button></div>`).join('')
+      const tile = (p, i) => `<div class="ph-tile" data-i="${i}"><img src="${p.thumb}" alt=""><button type="button" class="ph-del" data-del="${i}" aria-label="Убрать фото">${I.x}</button></div>`;
+      box.innerHTML = ph.list.map((p, i) => (numbered ? `<div class="ph-item">${tile(p, i)}<input class="input ph-no" data-no="${i}" maxlength="60" placeholder="№ накладной" value="${esc(p.no)}" autocomplete="off"></div>` : tile(p, i))).join('')
         + (ph.loading ? '<div class="ph-tile ph-wait">Загрузка…</div>' : '')
         + Array.from({ length: ph.busy }, () => '<div class="ph-tile ph-wait">Обработка…</div>').join('')
         + `<button type="button" class="ph-add">${I.camera}<span>${ph.list.length ? 'Ещё фото' : emptyText}</span></button>`;
       $$('[data-i]', box).forEach((t) => (t.onclick = (e) => { if (!e.target.closest('.ph-del')) lightbox(ph.list, +t.dataset.i); }));
       $$('[data-del]', box).forEach((b) => (b.onclick = () => { const [p] = ph.list.splice(+b.dataset.del, 1); if (p.id) ph.removed.push(p.id); render(); }));
+      $$('[data-no]', box).forEach((inp) => (inp.oninput = () => { ph.list[+inp.dataset.no].no = inp.value; }));
       $('.ph-add', box).onclick = async () => add(await pickFiles(true));
     };
     box.addEventListener('dragover', (e) => { e.preventDefault(); box.classList.add('drop'); });
     box.addEventListener('dragleave', () => box.classList.remove('drop'));
     box.addEventListener('drop', (e) => { e.preventDefault(); box.classList.remove('drop'); add([...(e.dataTransfer?.files || [])]); });
     render();
-    if (load) load().then((r) => { ph.list = r.concat(ph.list); }).catch((err) => toast(err.message, 'err')).finally(() => { ph.loading = false; render(); });
+    if (load) load().then((r) => { r.forEach((p) => { p.no = p.no0 = p.invoice_no || ''; }); ph.list = r.concat(ph.list); }).catch((err) => toast(err.message, 'err')).finally(() => { ph.loading = false; render(); });
     return {
       get busy() { return ph.busy > 0; },
-      get changed() { return ph.removed.length > 0 || ph.list.some((p) => p.pending); },
+      get changed() { return ph.removed.length > 0 || ph.list.some((p) => p.pending || (p.id && numbered && p.no.trim() !== p.no0)); },
       async commit(uploadPath, deletePath, onProgress, extra = {}) {
         let failed = 0;
         const news = ph.list.filter((p) => p.pending);
         for (let k = 0; k < news.length; k++) {
           onProgress && onProgress(k + 1, news.length);
-          try { await api(uploadPath, { method: 'POST', body: { ...news[k].pending, ...extra } }); } catch (err) { failed++; toast(err.message, 'err'); }
+          try { await api(uploadPath, { method: 'POST', body: { ...news[k].pending, ...extra, ...(numbered ? { invoice_no: news[k].no.trim() } : {}) } }); } catch (err) { failed++; toast(err.message, 'err'); }
+        }
+        if (numbered) {
+          for (const p of ph.list.filter((x) => x.id && x.no.trim() !== x.no0)) {
+            try { await api(numbered + p.id, { method: 'PATCH', body: { invoice_no: p.no.trim() } }); p.no0 = p.no.trim(); } catch (err) { failed++; toast(err.message, 'err'); }
+          }
         }
         for (const pid of ph.removed) { try { await api(deletePath + pid, { method: 'DELETE' }); } catch { failed++; } }
         return failed;
@@ -898,13 +923,13 @@
         <label class="field"><span>Контактное лицо</span><input class="input" name="contact" value="${esc(s.contact)}"></label>
         <label class="field full"><span>Заметка</span><textarea class="input" name="note">${esc(s.note)}</textarea></label>
         <div class="field full"><span>Фото накладных</span><div class="ph-grid" id="phi"></div>
-          <div class="muted" style="font-size:12.5px">Накладные, которые относятся к магазину в целом. Накладную к конкретной отгрузке удобнее прикреплять в самой записи.</div></div>
+          <div class="muted" style="font-size:12.5px">Под каждым фото можно вписать номер накладной. Накладную к конкретной отгрузке удобнее прикреплять в самой записи.</div></div>
         ${shop ? `<label class="row full" style="font-weight:600"><input type="checkbox" name="active" ${s.active ? 'checked' : ''} style="width:18px;height:18px"> Активный (показывать при вводе)</label>` : ''}
       </form>`,
       foot: `${shop ? `<button class="btn btn-danger" id="sfd">${I.trash} Удалить</button><span class="spacer"></span>` : ''}<button class="btn" data-close>Отмена</button><button class="btn btn-primary" id="sfs">Сохранить</button>`,
       onMount: (el, close) => {
         const ph = photoEditor($('#phg', el), { withIcon: true, emptyText: 'Добавить фото', load: shop ? () => api(`/shops/${shop.id}/photos`) : null });
-        const phi = photoEditor($('#phi', el), { withIcon: true, max: 200, emptyText: 'Фото накладной', load: shop ? () => api(`/shops/${shop.id}/photos?kind=invoice`) : null });
+        const phi = photoEditor($('#phi', el), { withIcon: true, max: 200, emptyText: 'Фото накладной', numbered: '/photos/', load: shop ? () => api(`/shops/${shop.id}/photos?kind=invoice`) : null });
         if (shop) $('#sfd', el).onclick = async () => {
           close();
           if (!(await confirmBox(`Удалить магазин «${esc(shop.name)}»?`))) return;
@@ -973,7 +998,7 @@
     const load = async () => {
       const [s, ops, photos, inv, acts] = await Promise.all([api('/shops/' + id), api('/operations?limit=1000&shop_id=' + id), api(`/shops/${id}/photos`), api(`/shops/${id}/invoices`), api(`/activity?shop_id=${id}&limit=8`)]);
       const invList = inv.photos.map((p) => ({ ...p, fullUrl: (p.src === 'op' ? '/op-photos/' : '/photos/') + p.id,
-        cap: `${p.src === 'op' ? (TYPES[p.op_type]?.name || 'Запись') : 'Накладная'} · ${ddmm(p.src === 'op' ? p.op_date : p.created_at)}` }));
+        cap: `${p.invoice_no ? '№ ' + p.invoice_no + ' · ' : ''}${p.src === 'op' ? (TYPES[p.op_type]?.name || 'Запись') : 'Накладная'} · ${ddmm(p.src === 'op' ? p.op_date : p.created_at)}` }));
       if (!v.isConnected) return;
       const maxP = Math.max(1, ...s.products.map((p) => p.sum));
       v.innerHTML = `
@@ -1012,26 +1037,15 @@
           </div>
         </div>
         <div class="card inv-card"><div class="card-head"><h3>Фото накладных</h3><span class="muted">${inv.total ? `${inv.total} фото${inv.total > invList.length ? ` · показаны последние ${invList.length}` : ''}` : ''}</span></div>
-          <div class="inv-grid">${invList.map((p, i) => `<button type="button" class="inv" data-inv="${i}"><img src="${p.thumb}" alt="Накладная" loading="lazy"><span>${esc(p.cap)}</span></button>`).join('')}
+          <div class="inv-grid">${invList.map((p, i) => `<button type="button" class="inv" data-inv="${i}"><img src="${p.thumb}" alt="Накладная" loading="lazy">${p.invoice_no ? `<b class="inv-num">№ ${esc(p.invoice_no)}</b>` : ''}<span>${esc(p.invoice_no ? p.cap.slice(p.invoice_no.length + 5) : p.cap)}</span></button>`).join('')}
             <button type="button" class="inv inv-add" id="invAdd">${I.camera}<span>Добавить фото накладной</span></button></div>
-          <div class="muted inv-hint">Здесь собраны накладные магазина и накладные из его записей. Убрать фото: «Изменить» у магазина или у записи.</div>
+          <div class="muted inv-hint">Здесь собраны накладные магазина и накладные из его записей. Поменять номер или убрать фото: «Изменить» у магазина или у записи.</div>
         </div>
         <div class="card act-card"><div class="card-head"><h3>Кто что делал</h3><a href="#/activity?shop=${s.id}" class="muted">Вся история →</a></div>
           <div class="act-list" id="shopActs">${activityHtml(acts)}</div></div>`;
       bindActivity($('#shopActs', v), acts);
       $$('[data-inv]', v).forEach((b) => (b.onclick = () => lightbox(invList, +b.dataset.inv)));
-      $('#invAdd', v).onclick = async () => {
-        const files = await pickFiles(true);
-        if (!files.length) return;
-        const b = $('#invAdd', v); b.disabled = true;
-        let ok = 0;
-        for (let k = 0; k < files.length; k++) {
-          $('span', b).textContent = `Загрузка ${k + 1} из ${files.length}…`;
-          try { await api(`/shops/${id}/photos`, { method: 'POST', body: { ...(await preparePhoto(files[k])), kind: 'invoice' } }); ok++; } catch (err) { toast(err.message, 'err'); }
-        }
-        if (ok) toast(ok === 1 ? 'Фото накладной добавлено' : `Добавлено накладных: ${ok}`);
-        load();
-      };
+      $('#invAdd', v).onclick = () => invoiceModal(id, load);
       if (ops.operations.length) { const r = opRows(ops.operations, load, false); $('#hist').innerHTML = r.html; r.bind($('#hist')); }
       $('#edit').onclick = () => shopModal(s, load);
       $$('[data-g]', v).forEach((b) => (b.onclick = () => lightbox(photos, +b.dataset.g)));
@@ -1052,14 +1066,41 @@
     await load();
   }
 
+  // новая накладная магазина: номер + одно или несколько фото (страницы одной накладной)
+  function invoiceModal(shopId, onDone) {
+    modal({
+      title: 'Добавить накладную',
+      body: `<div class="form-grid">
+        <label class="field full"><span>№ накладной</span><input class="input" id="imNo" maxlength="60" placeholder="Например, 0157" autocomplete="off"></label>
+        <div class="field full"><span>Фото накладной</span><div class="ph-grid" id="imPh"></div>
+          <div class="muted" style="font-size:12.5px">Если в накладной несколько страниц — добавьте все, номер будет у каждой.</div></div>
+      </div>`,
+      foot: `<button class="btn" data-close>Отмена</button><button class="btn btn-primary" id="imSave">Сохранить</button>`,
+      onMount: (el, close) => {
+        const ph = photoEditor($('#imPh', el), { withIcon: true, max: 20, emptyText: 'Фото накладной' });
+        $('#imSave', el).onclick = async () => {
+          if (ph.busy) { toast('Подождите, фото ещё обрабатываются', 'err'); return; }
+          if (!ph.changed) { toast('Добавьте фото накладной', 'err'); return; }
+          const b = $('#imSave', el); b.disabled = true;
+          const failed = await ph.commit(`/shops/${shopId}/photos`, '/photos/', (k, n) => (b.textContent = `Фото ${k} из ${n}…`), { kind: 'invoice', invoice_no: $('#imNo', el).value.trim() });
+          close();
+          toast(failed ? 'Часть фото не загрузилась' : 'Накладная добавлена', failed ? 'err' : 'ok');
+          onDone && onDone();
+        };
+      },
+    });
+  }
+
   // ---------- products ----------
   // окно «новый / изменить товар»; onDone(id) вызывается после сохранения или удаления
-  function productModal(p, onDone) {
+  function productModal(p, onDone, preset = {}) {
+    const isOpt = p ? !!p.wholesale : !!preset.wholesale;
     modal({
-      title: p ? 'Изменить товар' : 'Новый товар',
+      title: p ? 'Изменить товар' : isOpt ? 'Новый оптовый товар' : 'Новый товар',
       body: `<form id="pf" class="form-grid">
         <label class="field full"><span>Название *</span><input class="input" name="name" value="${esc(p?.name)}" required placeholder="Например, Куриные крылышки"></label>
-        <label class="field"><span>Цена за 1 порцию, сум *</span><input class="input" name="price" inputmode="numeric" value="${p ? fmt(p.price) : ''}" required placeholder="0"></label>
+        <div class="field full"><span>Как продаётся</span><div class="seg" id="pfKind"><button type="button" data-w="0" class="${isOpt ? '' : 'on'}">Обычный товар</button><button type="button" data-w="1" class="${isOpt ? 'on' : ''}">Оптом</button></div></div>
+        <label class="field"><span id="pfPriceL">${isOpt ? 'Оптовая цена' : 'Цена'} за 1 порцию, сум *</span><input class="input" name="price" inputmode="numeric" value="${p ? fmt(p.price) : ''}" required placeholder="0"></label>
         <label class="field"><span>Единица</span><input class="input" name="unit" value="${esc(p?.unit || 'порция')}"></label>
         ${p ? `<label class="row full" style="font-weight:600"><input type="checkbox" name="active" ${p.active ? 'checked' : ''} style="width:18px;height:18px"> Активен (показывать при вводе)</label>`
             : '<p class="muted full" style="margin:0;font-size:13px">Товар сразу появится в форме записи у всех сотрудников.</p>'}
@@ -1067,6 +1108,12 @@
       foot: `${p ? `<button class="btn btn-danger" id="pfd">${I.trash} Удалить</button><span class="spacer"></span>` : ''}<button class="btn" data-close>Отмена</button><button class="btn btn-primary" id="pfs">${p ? 'Сохранить' : 'Добавить товар'}</button>`,
       onMount: (el, close) => {
         const pr = $('input[name=price]', el);
+        let wholesale = isOpt;
+        $$('#pfKind button', el).forEach((b) => (b.onclick = () => {
+          wholesale = b.dataset.w === '1';
+          $$('#pfKind button', el).forEach((x) => x.classList.toggle('on', x === b));
+          $('#pfPriceL', el).textContent = `${wholesale ? 'Оптовая цена' : 'Цена'} за 1 порцию, сум *`;
+        }));
         pr.oninput = () => { const raw = pr.value.replace(/\D/g, ''); pr.value = raw ? fmt(Number(raw)) : ''; };
         if (p) $('#pfd', el).onclick = async () => {
           close();
@@ -1080,7 +1127,8 @@
           fd.price = Number(String(fd.price).replace(/\D/g, ''));
           if (!fd.name) { toast('Укажите название товара', 'err'); $('input[name=name]', el).focus(); return; }
           if (!(fd.price > 0)) { toast('Укажите цену', 'err'); pr.focus(); return; }
-          if (!p && S.products.some((x) => x.name.toLowerCase() === fd.name.toLowerCase())) { toast('Такой товар уже есть', 'err'); return; }
+          fd.wholesale = wholesale;
+          if (S.products.some((x) => x.id !== p?.id && !!x.wholesale === wholesale && x.name.toLowerCase() === fd.name.toLowerCase())) { toast(wholesale ? 'Такой оптовый товар уже есть' : 'Такой товар уже есть', 'err'); return; }
           if (p) fd.active = !!fd.active;
           const btn = $('#pfs', el); if (btn.disabled) return; btn.disabled = true;
           try {
@@ -1096,15 +1144,21 @@
   async function productsView() {
     const v = shell('products'); loading(v);
     await loadProducts(); alive(v);
+    const table = (list, title, kind) => `${title ? `<div class="row" style="margin:4px 4px 10px"><h3 style="font-size:17px">${title}</h3></div>` : ''}
+      <div class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th>Товар</th><th class="r">${kind ? 'Опт. цена' : 'Цена'}, сум</th><th class="hide-m">Ед.</th><th class="r">Статус</th><th></th></tr></thead><tbody>
+        ${list.length ? list.map((p) => `<tr class="click ${p.active ? '' : 'inactive'}" data-id="${p.id}"><td><b>${esc(p.name)}</b>${optTag(p.wholesale)}</td><td class="r"><b>${fmt(p.price)}</b></td><td class="muted hide-m">${esc(p.unit)}</td>
+          <td class="r">${p.active ? '<span class="badge b-payment">активен</span>' : '<span class="badge" style="background:#eee">скрыт</span>'}</td><td class="r" style="width:40px;color:var(--faint)">${I.chev.replace('<svg', '<svg style="width:18px;height:18px"')}</td></tr>`).join('')
+          : '<tr><td colspan="5" class="muted">Нет товаров</td></tr>'}
+      </tbody></table></div></div>`;
     const render = () => {
       v.innerHTML = `
         <div class="page-head"><div><h1>Товары и цены</h1><div class="sub">Цена за 1 порцию (поча). Новая цена применяется к новым записям — старые не меняются.</div></div>
           <button class="btn btn-primary" id="addp">${I.plus} Товар</button></div>
-        <div class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th>Товар</th><th class="r">Цена, сум</th><th class="hide-m">Ед.</th><th class="r">Статус</th><th></th></tr></thead><tbody>
-          ${S.products.map((p) => `<tr class="click ${p.active ? '' : 'inactive'}" data-id="${p.id}"><td><b>${esc(p.name)}</b></td><td class="r"><b>${fmt(p.price)}</b></td><td class="muted hide-m">${esc(p.unit)}</td>
-            <td class="r">${p.active ? '<span class="badge b-payment">активен</span>' : '<span class="badge" style="background:#eee">скрыт</span>'}</td><td class="r" style="width:40px;color:var(--faint)">${I.chev.replace('<svg', '<svg style="width:18px;height:18px"')}</td></tr>`).join('')}
-        </tbody></table></div></div>`;
+        ${table(S.products.filter((p) => !p.wholesale), 'Обычные товары', '')}
+        <div class="row" style="margin:22px 4px 10px"><h3 style="font-size:17px">Оптом</h3><span class="badge b-opt">опт</span><span class="spacer"></span><button class="btn btn-sm" id="addopt">${I.plus} Оптовый товар</button></div>
+        ${S.products.some((p) => p.wholesale) ? table(S.products.filter((p) => p.wholesale), '', 'опт') : '<div class="card empty">Оптовых товаров пока нет. Нажмите «Оптовый товар» и укажите оптовую цену.</div>'}`;
       $('#addp').onclick = () => productModal(null, render);
+      $('#addopt').onclick = () => productModal(null, render, { wholesale: true });
       $$('tr[data-id]', v).forEach((tr) => (tr.onclick = () => productModal(S.products.find((p) => p.id == tr.dataset.id), render)));
     };
     render();
@@ -1127,7 +1181,7 @@
     const onDate = () => { R.from = $('#rf').value; R.to = $('#rt').value; route(); };
     $('#rf').onchange = onDate; $('#rt').onchange = onDate;
     const [data] = await Promise.all([api(`/report?from=${rng.from || ''}&to=${rng.to || ''}`), loadProducts()]); alive(v);
-    const order = (n) => { const i = S.products.findIndex((p) => p.name === n); return i < 0 ? 999 : i; };
+    const order = (n) => { const i = S.products.findIndex((p) => p.name + (p.wholesale ? ' (опт)' : '') === n); return i < 0 ? 999 : i + (/ \(опт\)$/.test(n) ? 500 : 0); };
     const prodNames = [...new Set(data.rows.map((r) => r.product_name))].sort((a, b) => order(a) - order(b));
     const shops = {};
     data.rows.forEach((r) => { (shops[r.shop_id] ||= { name: r.shop_name, cells: {}, qty: 0, sum: 0, paid: 0 }); shops[r.shop_id].cells[r.product_name] = r; shops[r.shop_id].qty += +r.qty; shops[r.shop_id].sum += +r.sum; });
@@ -1343,7 +1397,7 @@
       body: `<form id="smf" class="form-grid">
         <label class="field full"><span>Дата</span><input type="date" class="input" name="move_date" value="${today()}" required></label>
         <div class="full muted" style="font-size:13px">${isIn ? 'Сколько штук поступило (произвели или привезли). Заполните только нужные товары.' : 'Сколько штук списать: испортилось, брак, съели сами… Заполните только нужные товары.'}</div>
-        <div class="full sm-rows">${list.map((p) => `<label class="sm-row"><span><b>${esc(p.name)}</b><small>на складе: ${st.start ? qty(p.left) : '—'} шт</small></span>
+        <div class="full sm-rows">${list.map((p) => `<label class="sm-row"><span><b>${esc(p.name)}${optTag(p.wholesale)}</b><small>на складе: ${st.start ? qty(p.left) : '—'} шт</small></span>
           <input class="input" inputmode="decimal" data-pid="${p.id}" placeholder="0" value="${preset && preset == p.id ? '' : ''}"><em>шт</em></label>`).join('')}</div>
         <div class="full sm-total" id="smt">Итого: 0 шт</div>
         <label class="field full"><span>${isIn ? 'Комментарий' : 'Причина списания'}</span><input class="input" name="note" maxlength="300" placeholder="${isIn ? 'например: партия от 14.12' : 'например: испортилось'}"></label>
@@ -1376,7 +1430,7 @@
       body: `<form id="scf" class="form-grid">
         <div class="full muted" style="font-size:13px">Пересчитайте, сколько товара есть на самом деле, и впишите. Остаток станет таким, как вы ввели, а разница сохранится в истории. Пустые поля не меняются.</div>
         <label class="field full"><span>Дата</span><input type="date" class="input" name="move_date" value="${today()}" required></label>
-        <div class="full sm-rows">${list.map((p) => `<label class="sm-row"><span><b>${esc(p.name)}</b><small>по учёту: ${st.start ? qty(p.left) : '0'} шт</small></span>
+        <div class="full sm-rows">${list.map((p) => `<label class="sm-row"><span><b>${esc(p.name)}${optTag(p.wholesale)}</b><small>по учёту: ${st.start ? qty(p.left) : '0'} шт</small></span>
           <input class="input" inputmode="decimal" data-pid="${p.id}" placeholder="факт"><em>шт</em></label>`).join('')}</div>
         <label class="field full"><span>Комментарий</span><input class="input" name="note" maxlength="300" placeholder="необязательно"></label>
       </form>`,
@@ -1398,7 +1452,7 @@
   function moveRow(m, { withProduct = true, canDelete = true } = {}) {
     const t = MOVES[m.type] || MOVES.in;
     const n = m.type === 'adjust' ? Number(m.qty) : t.sign * Number(m.qty);
-    const what = m.src === 'o' ? `${t.label} · ${esc(m.shop_name || '')}` : (withProduct ? `${t.label} · ${esc(m.product_name)}` : t.label);
+    const what = m.src === 'o' ? `${t.label} · ${esc(m.shop_name || '')}` : (withProduct ? `${t.label} · ${esc(m.product_name)}${m.wholesale ? ' (опт)' : ''}` : t.label);
     return `<div class="mv ${t.cls}" ${m.op_id ? `data-op="${m.op_id}"` : ''}>
       <div class="mv-ic">${m.type === 'in' || m.type === 'return' ? I.plus : m.type === 'adjust' ? I.edit : m.type === 'delivery' ? I.truck : I.trash}</div>
       <div class="mv-body"><b>${what}</b>${m.note ? `<span class="mv-note">${esc(m.note)}</span>` : ''}
@@ -1435,7 +1489,7 @@
         const base = Math.max(p.received + p.returned + Math.max(p.adjusted, 0), 0);
         const pct = st.start && base ? Math.max(0, Math.min(100, (p.left / base) * 100)) : 0;
         return `<a href="#/stock/${p.id}" class="card stk ${st.start ? lv.cls : ''}">
-          <div class="stk-hd"><b>${esc(p.name)}</b>${st.start ? `<span class="stk-tag">${lv.txt}</span>` : ''}</div>
+          <div class="stk-hd"><b>${esc(p.name)}${optTag(p.wholesale)}</b>${st.start ? `<span class="stk-tag">${lv.txt}</span>` : ''}</div>
           <div class="stk-left">${st.start ? qty(p.left) : '—'}<small>шт осталось</small></div>
           <div class="stk-bar"><i style="width:${pct}%"></i></div>
           <div class="stk-nums"><span>Поступило <b>${qty(p.received)}</b></span><span>Отгружено <b>${qty(p.shipped)}</b></span>${p.returned ? `<span>Возврат <b>${qty(p.returned)}</b></span>` : ''}${p.written_off ? `<span>Списано <b>${qty(p.written_off)}</b></span>` : ''}${p.adjusted ? `<span>Пересчёт <b>${signed(p.adjusted)}</b></span>` : ''}</div>
@@ -1458,7 +1512,7 @@
     d.history.forEach((m) => (groups[m.d] ||= []).push(m));
     v.innerHTML = `
       <a class="back" href="#/stock">${I.back}Склад</a>
-      <div class="page-head"><div><h1>${esc(p.name)}</h1><div class="sub">${d.start ? `<span class="stk-tag ${lv.cls}">${lv.txt}</span> · учёт с ${tsLocal(d.start)}` : 'Склад ещё не заполнен'}</div></div>
+      <div class="page-head"><div><h1>${esc(p.name)}${optTag(p.wholesale)}</h1><div class="sub">${d.start ? `<span class="stk-tag ${lv.cls}">${lv.txt}</span> · учёт с ${tsLocal(d.start)}` : 'Склад ещё не заполнен'}</div></div>
         <div class="row-wrap stk-btns"><button class="btn btn-primary" id="pIn">${I.plus} Приход</button><button class="btn" id="pOut">${I.trash} Списать</button></div></div>
       <div class="kpis k4">
         <div class="card kpi stk-left-kpi"><div class="lbl"><i style="background:#a855f7"></i>Осталось</div><div class="val">${d.start ? qty(p.left) : '—'}<small>шт</small></div><div class="hint">на складе сейчас</div></div>
